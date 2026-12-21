@@ -153,8 +153,8 @@ go run ./examples/minimal-app
 | `modules/organization` | `POST /api/v1/admin/organizations/` | 需登录 | `tenon:org:create` | 新增组织节点 |
 | `modules/organization` | `PUT /api/v1/admin/organizations/{id}` | 需登录 | `tenon:org:update` | 编辑或移动组织节点（物化路径防成环） |
 | `modules/organization` | `DELETE /api/v1/admin/organizations/{id}` | 需登录 | `tenon:org:delete` | 删除组织（有子节点或成员时禁止删除） |
-| `modules/organization` | `POST /api/v1/admin/organizations/{org_id}/members` | 需登录 | `tenon:org:member-manage` | 绑定用户组织归属（支持主组织切换） |
-| `modules/organization` | `DELETE /api/v1/admin/organizations/{org_id}/members/{user_id}` | 需登录 | `tenon:org:member-manage` | 移除用户组织归属 |
+| `modules/organization` | `POST /api/v1/admin/organizations/{id}/members` | 需登录 | `tenon:org:member-manage` | 绑定用户组织归属（支持主组织切换） |
+| `modules/organization` | `DELETE /api/v1/admin/organizations/{id}/members/{user_id}` | 需登录 | `tenon:org:member-manage` | 移除用户组织归属 |
 | `modules/navigation` | `GET /api/v1/navigation/menus/me` | 需登录 | — | 获取当前用户有权限的动态菜单树（自动裁剪空目录） |
 | `modules/navigation` | `GET /api/v1/admin/navigation/menus` | 需登录 | `tenon:menu:read` | 获取管理端完整菜单树 |
 | `modules/navigation` | `POST /api/v1/admin/navigation/menus` | 需登录 | `tenon:menu:create` | 新增菜单/目录/按钮/外链 |

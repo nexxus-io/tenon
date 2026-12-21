@@ -26,8 +26,8 @@ func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver
 	wrap("tenon:org:create").HandleFunc("POST /", m.handleCreate)
 	wrap("tenon:org:update").HandleFunc("PUT /{id}", m.handleUpdate)
 	wrap("tenon:org:delete").HandleFunc("DELETE /{id}", m.handleDelete)
-	wrap("tenon:org:member-manage").HandleFunc("POST /{org_id}/members", m.handleAddMember)
-	wrap("tenon:org:member-manage").HandleFunc("DELETE /{org_id}/members/{user_id}", m.handleRemoveMember)
+	wrap("tenon:org:member-manage").HandleFunc("POST /{id}/members", m.handleAddMember)
+	wrap("tenon:org:member-manage").HandleFunc("DELETE /{id}/members/{user_id}", m.handleRemoveMember)
 }
 
 func (m *Module) handleTree(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +77,7 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleAddMember(w http.ResponseWriter, r *http.Request) {
-	orgID := r.PathValue("org_id")
+	orgID := r.PathValue("id")
 	var req struct {
 		UserID    string `json:"user_id"`
 		IsPrimary bool   `json:"is_primary"`
@@ -95,7 +95,7 @@ func (m *Module) handleAddMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
-	if err := m.svc.RemoveMembership(r.Context(), r.PathValue("user_id"), r.PathValue("org_id")); err != nil {
+	if err := m.svc.RemoveMembership(r.Context(), r.PathValue("user_id"), r.PathValue("id")); err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}

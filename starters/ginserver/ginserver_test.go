@@ -231,3 +231,55 @@ func TestGinServerCoexistNativeGinWithAuthAndAuthzMiddleware(t *testing.T) {
 		t.Fatalf("unexpected biz response: %+v", out)
 	}
 }
+
+func TestGinServerAllSixModulesRoutesNoConflict(t *testing.T) {
+	st, err := New(nil, WithMode(gin.TestMode))
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	noop := func(w http.ResponseWriter, _ *http.Request) {
+		httpserver.WriteJSON(w, http.StatusOK, map[string]string{"ok": "1"})
+	}
+
+	// 一次性挂载全部 6 个通用业务域模块的完整路由，验证在 Gin Radix Tree 下零通配符冲突
+	allPatterns := []string{
+		// identity
+		"POST /api/v1/auth/login",
+		"POST /api/v1/auth/refresh",
+		"POST /api/v1/auth/logout",
+		"GET /api/v1/auth/me",
+		"GET /api/v1/auth/permissions",
+		"POST /api/v1/auth/password",
+		// authorization
+		"GET /api/v1/admin/authz/roles",
+		"POST /api/v1/admin/authz/roles",
+		"PUT /api/v1/admin/authz/roles/{role_id}/permissions",
+		"PUT /api/v1/admin/authz/users/{user_id}/roles",
+		"GET /api/v1/admin/authz/permissions",
+		// organization (已统一使用 {id})
+		"GET /api/v1/admin/organizations/tree",
+		"POST /api/v1/admin/organizations/",
+		"PUT /api/v1/admin/organizations/{id}",
+		"DELETE /api/v1/admin/organizations/{id}",
+		"POST /api/v1/admin/organizations/{id}/members",
+		"DELETE /api/v1/admin/organizations/{id}/members/{user_id}",
+		// navigation
+		"GET /api/v1/navigation/menus/me",
+		"GET /api/v1/admin/navigation/menus",
+		"POST /api/v1/admin/navigation/menus",
+		"DELETE /api/v1/admin/navigation/menus/{id}",
+		// audit
+		"GET /api/v1/audit/events",
+		// dict
+		"GET /api/v1/dict/{type_code}/items",
+		"GET /api/v1/admin/dict/types",
+		"POST /api/v1/admin/dict/types",
+		"DELETE /api/v1/admin/dict/types/{code}",
+		"POST /api/v1/admin/dict/items",
+		"PUT /api/v1/admin/dict/items/{id}",
+		"DELETE /api/v1/admin/dict/items/{id}",
+	}
+	for _, p := range allPatterns {
+		st.Router().HandleFunc(p, noop)
+	}
+}

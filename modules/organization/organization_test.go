@@ -253,7 +253,7 @@ func TestOrganizationTreeCycleGuardsAndMemberships(t *testing.T) {
 func TestOrganizationHTTPTreeRoute(t *testing.T) {
 	store := newMemOrgStore()
 	mod, _ := NewWithStore(store, Options{})
-	_, _ = mod.Service().Create(context.Background(), CreateInput{Code: "hq", Name: "总部", OrgType: "company"})
+	root, _ := mod.Service().Create(context.Background(), CreateInput{Code: "hq", Name: "总部", OrgType: "company"})
 
 	srv := httpserver.New()
 	noopAuth := func(next http.Handler) http.Handler { return next }
@@ -269,5 +269,19 @@ func TestOrganizationHTTPTreeRoute(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 {
 		t.Fatalf("unexpected tree response: %+v err=%v", resp, err)
+	}
+
+	// 验证 POST /{id}/members 与 DELETE /{id}/members/{user_id} 使用统一 {id} 路径参数
+	addBody := strings.NewReader(`{"user_id":"usr_http_1","is_primary":true}`)
+	addRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(addRec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/organizations/"+root.OrgID+"/members", addBody))
+	if addRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 add member, got %d body=%s", addRec.Code, addRec.Body.String())
+	}
+
+	delRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/organizations/"+root.OrgID+"/members/usr_http_1", nil))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 remove member, got %d body=%s", delRec.Code, delRec.Body.String())
 	}
 }

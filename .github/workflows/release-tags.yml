@@ -1,0 +1,59 @@
+name: Release Submodule Tags
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "!*/*"
+
+permissions:
+  contents: write
+
+jobs:
+  tag-submodules:
+    name: Tag all starters/* and modules/*
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create and push submodule tags
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # 双重防御：仅响应不含 "/" 的根模块版本 Tag，杜绝递归触发
+          if [[ "$TAG" == *"/"* || "$TAG" != v* ]]; then
+            echo "Skip non-root tag: $TAG"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          NEW_TAGS=()
+          for mod in starters/*/go.mod modules/*/go.mod; do
+            [ -f "$mod" ] || continue
+            sub="$(dirname "$mod")"
+            sub_tag="${sub}/${TAG}"
+
+            if git rev-parse -q --verify "refs/tags/${sub_tag}" >/dev/null; then
+              echo "Tag already exists, skipping: ${sub_tag}"
+              continue
+            fi
+
+            echo "Creating tag: ${sub_tag} -> ${GITHUB_SHA}"
+            git tag "${sub_tag}" "${GITHUB_SHA}"
+            NEW_TAGS+=("${sub_tag}")
+          done
+
+          if [ "${#NEW_TAGS[@]}" -eq 0 ]; then
+            echo "No new submodule tags to push."
+            exit 0
+          fi
+
+          echo "Pushing ${#NEW_TAGS[@]} submodule tags..."
+          git push origin "${NEW_TAGS[@]}"

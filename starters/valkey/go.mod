@@ -3,7 +3,7 @@ module github.com/nexxus-io/tenon/starters/valkey
 go 1.26.0
 
 require (
-	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon v0.1.1
 	github.com/valkey-io/valkey-go v1.0.80
 )
 

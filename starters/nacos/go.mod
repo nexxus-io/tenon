@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
-	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon v0.1.1
 	gopkg.in/yaml.v3 v3.0.1
 )
 

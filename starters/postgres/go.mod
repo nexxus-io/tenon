@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon v0.1.1
 )
 
 require (

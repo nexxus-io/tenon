@@ -3,7 +3,7 @@ module github.com/nexxus-io/tenon/starters/prometheus
 go 1.26.0
 
 require (
-	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon v0.1.1
 	github.com/prometheus/client_golang v1.22.0
 )
 

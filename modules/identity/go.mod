@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon v0.1.1
 	github.com/valkey-io/valkey-go v1.0.80
 	golang.org/x/crypto v0.59.0
 )

@@ -1,0 +1,27 @@
+# Nacos 配置中心示例内容（DataID: tenon-minimal-app.yaml）
+postgres:
+  primary:
+    host: "10.0.0.20"
+    port: 5432
+    user: "tenon"
+    password: "replace-with-strong-password"
+    database: "tenon"
+    ssl_mode: "disable"
+    max_conns: 20
+    min_conns: 2
+
+valkey:
+  # DB0 专用于认证会话（{auth} Lua）与 RBAC 策略热同步
+  auth:
+    addrs:
+      - "10.0.0.30:6379"
+    password: "replace-with-valkey-password"
+    db: 0
+    disable_cache: true
+  # DB1 用于系统字典与业务缓存，与鉴权彻底隔离
+  cache:
+    addrs:
+      - "10.0.0.30:6379"
+    password: "replace-with-valkey-password"
+    db: 1
+    disable_cache: true

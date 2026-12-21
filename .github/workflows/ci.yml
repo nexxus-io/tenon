@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, "refactor/**"]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    name: Test, Vet & Architecture Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Initialize local go.work for multi-module workspace
+        run: |
+          go work init .
+          go work use \
+            ./starters/nacos \
+            ./starters/yamlconfig \
+            ./starters/postgres \
+            ./starters/valkey \
+            ./starters/opensearch \
+            ./starters/gocron \
+            ./starters/s3 \
+            ./starters/llm \
+            ./starters/kafka \
+            ./starters/prometheus \
+            ./modules/identity \
+            ./modules/authorization \
+            ./modules/organization \
+            ./modules/navigation \
+            ./modules/audit \
+            ./modules/dict \
+            ./examples/minimal-app
+
+      - name: Run full race test suite (26 packages)
+        run: |
+          go test -race -count=1 \
+            ./... \
+            ./starters/nacos/... \
+            ./starters/yamlconfig/... \
+            ./starters/postgres/... \
+            ./starters/valkey/... \
+            ./starters/opensearch/... \
+            ./starters/gocron/... \
+            ./starters/s3/... \
+            ./starters/llm/... \
+            ./starters/kafka/... \
+            ./starters/prometheus/... \
+            ./modules/identity/... \
+            ./modules/authorization/... \
+            ./modules/organization/... \
+            ./modules/navigation/... \
+            ./modules/audit/... \
+            ./modules/dict/... \
+            ./examples/minimal-app/...
+
+      - name: Run go vet (26 packages)
+        run: |
+          go vet \
+            ./... \
+            ./starters/nacos/... \
+            ./starters/yamlconfig/... \
+            ./starters/postgres/... \
+            ./starters/valkey/... \
+            ./starters/opensearch/... \
+            ./starters/gocron/... \
+            ./starters/s3/... \
+            ./starters/llm/... \
+            ./starters/kafka/... \
+            ./starters/prometheus/... \
+            ./modules/identity/... \
+            ./modules/authorization/... \
+            ./modules/organization/... \
+            ./modules/navigation/... \
+            ./modules/audit/... \
+            ./modules/dict/... \
+            ./examples/minimal-app/...
+
+      - name: Verify root module has zero external dependencies
+        run: |
+          MODS="$(GOWORK=off go list -m all)"
+          echo "$MODS"
+          if [ "$MODS" != "github.com/nexxus-io/tenon" ]; then
+            echo "ERROR: root module must have zero external dependencies!"
+            exit 1
+          fi
+
+      - name: Verify zero cross-starter and cross-module dependencies
+        run: |
+          if grep -rn "github.com/nexxus-io/tenon/" starters/*/go.mod modules/*/go.mod | grep -v "^[^:]*:1:module "; then
+            echo "ERROR: cross-starter or cross-module dependency detected!"
+            exit 1
+          fi
+          echo "OK: zero cross-starter/cross-module dependencies"

@@ -30,10 +30,10 @@ type Config struct {
 	AllowEmptyPassword bool          `json:"allow_empty_password"`
 	MaxConns           int32         `json:"max_conns"`
 	MinConns           int32         `json:"min_conns"`
-	MaxConnLifetime    time.Duration `json:"max_conn_lifetime"`
-	MaxConnIdleTime    time.Duration `json:"max_conn_idle_time"`
-	HealthCheckPeriod  time.Duration `json:"health_check_period"`
-	ConnectTimeout     time.Duration `json:"connect_timeout"`
+	MaxConnLifetime    config.Duration `json:"max_conn_lifetime"`
+	MaxConnIdleTime    config.Duration `json:"max_conn_idle_time"`
+	HealthCheckPeriod  config.Duration `json:"health_check_period"`
+	ConnectTimeout     config.Duration `json:"connect_timeout"`
 }
 
 // DefaultConfig 返回 PostgreSQL Starter 内置默认配置。
@@ -44,10 +44,10 @@ func DefaultConfig() Config {
 		SSLMode:           "disable",
 		MaxConns:          20,
 		MinConns:          2,
-		MaxConnLifetime:   30 * time.Minute,
-		MaxConnIdleTime:   5 * time.Minute,
-		HealthCheckPeriod: 30 * time.Second,
-		ConnectTimeout:    5 * time.Second,
+		MaxConnLifetime:   config.Duration(30 * time.Minute),
+		MaxConnIdleTime:   config.Duration(5 * time.Minute),
+		HealthCheckPeriod: config.Duration(30 * time.Second),
+		ConnectTimeout:    config.Duration(5 * time.Second),
 	}
 }
 
@@ -62,7 +62,7 @@ func (c Config) Validate() error {
 	if c.MinConns < 0 || c.MinConns > c.MaxConns {
 		return errors.New("postgres: min_conns must be between 0 and max_conns")
 	}
-	if c.ConnectTimeout <= 0 {
+	if c.ConnectTimeout.Std() <= 0 {
 		return errors.New("postgres: connect_timeout must be positive")
 	}
 
@@ -126,16 +126,16 @@ func (c Config) BuildPoolConfig() (*pgxpool.Config, error) {
 	}
 	poolCfg.MaxConns = c.MaxConns
 	poolCfg.MinConns = c.MinConns
-	if c.MaxConnLifetime > 0 {
-		poolCfg.MaxConnLifetime = c.MaxConnLifetime
+	if c.MaxConnLifetime.Std() > 0 {
+		poolCfg.MaxConnLifetime = c.MaxConnLifetime.Std()
 	}
-	if c.MaxConnIdleTime > 0 {
-		poolCfg.MaxConnIdleTime = c.MaxConnIdleTime
+	if c.MaxConnIdleTime.Std() > 0 {
+		poolCfg.MaxConnIdleTime = c.MaxConnIdleTime.Std()
 	}
-	if c.HealthCheckPeriod > 0 {
-		poolCfg.HealthCheckPeriod = c.HealthCheckPeriod
+	if c.HealthCheckPeriod.Std() > 0 {
+		poolCfg.HealthCheckPeriod = c.HealthCheckPeriod.Std()
 	}
-	poolCfg.ConnConfig.ConnectTimeout = c.ConnectTimeout
+	poolCfg.ConnConfig.ConnectTimeout = c.ConnectTimeout.Std()
 	return poolCfg, nil
 }
 
@@ -183,7 +183,7 @@ func WithPoolSize(minConns, maxConns int32) Option {
 }
 
 func WithConnectTimeout(d time.Duration) Option {
-	return func(c *Config) { c.ConnectTimeout = d }
+	return func(c *Config) { c.ConnectTimeout = config.Duration(d) }
 }
 
 type poolHandle interface {
@@ -254,7 +254,7 @@ func (s *Starter) Start(ctx context.Context) error {
 		return err
 	}
 
-	connCtx, cancel := context.WithTimeout(ctx, s.cfg.ConnectTimeout)
+	connCtx, cancel := context.WithTimeout(ctx, s.cfg.ConnectTimeout.Std())
 	defer cancel()
 
 	handle, rawPool, err := factory(connCtx, poolCfg)

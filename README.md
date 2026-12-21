@@ -177,7 +177,7 @@ go run ./examples/minimal-app
 | 包路径 | 核心能力与主要类型 |
 | :--- | :--- |
 | `tenon`（根包） | `App` 生命周期托管（正序 `Init`/`Start`、启动失败自动逆序回滚、信号监听与逆序优雅 `Stop`）、`Module` 接口、`HealthChecker` 聚合健康检查 |
-| `tenon/config` | `ConfigSource` SPI（`Decode` / `Sub` 多实例隔离 / `Watch` 热更新）、`Bind[T]` 三层覆盖 + `Validator` Fail-Fast 校验、纯标准库 `MemorySource` |
+| `tenon/config` | `ConfigSource` SPI（`Decode` / `Sub` / `Watch`）、`Bind[T]` 三层覆盖 + `Validator` Fail-Fast、`config.Duration`（字符串/纳秒时长解码）、`config.SubKeys`（子节点发现）与 `MemorySource` |
 | `tenon/httpserver` | 基于标准库 `net/http`（Go 1.22+ `ServeMux`）的 `Router`、`StdServer`、`WriteJSON`/`WriteError`/`HealthHandler`，以及四大生产中间件：`RequestID`、`Recovery`、`CORS`、`AccessLog` |
 | `tenon/errx` | 统一错误模型 `Error`（错误码、HTTP 状态码映射、不可变链式修饰、`Unwrap`/`Is`/`FromError`） |
 | `tenon/event` | `Event` / `Envelope` / `Publisher` / `Subscriber` / `Bus` SPI，内置并发安全进程内总线 `InMemoryBus` |
@@ -186,7 +186,7 @@ go run ./examples/minimal-app
 | `tenon/cron` | 定时任务调度 `Scheduler` SPI 与 `JobSpec` 校验 |
 | `tenon/ai` | 按能力解耦的大模型 SPI：`ChatClient`（含流式）、`Embedder`、`Reranker` |
 
-### Starters（各自独立 `go.mod`，共 10 个）
+### Starters（各自独立 `go.mod`，共 11 个）
 
 | 模块路径 | 底层驱动 | 核心能力与内置安全约束 |
 | :--- | :--- | :--- |
@@ -199,7 +199,8 @@ go run ./examples/minimal-app
 | `starters/s3` | `minio-go/v7`（S3 v4 协议） | 实现 `storage.Store`，兼容 **RustFS**、MinIO、AWS S3、阿里云 OSS；默认 `ForcePathStyle: true`（可切换 DNS Style），`Endpoint`/`AccessKey`/`SecretKey` 缺失即报错 |
 | `starters/llm` | **纯标准库 `net/http`** | 实现 `ai.ChatClient`（含 SSE 流式）、`ai.Embedder`、`ai.Reranker`；兼容 OpenAI / DeepSeek / Qwen / vLLM / Ollama / SiliconFlow；`BaseURL`/`APIKey` 默认必填 |
 | `starters/kafka` | `twmb/franz-go`（纯 Go 零 CGo） | 实现 `event.Bus`，支持 Partition Key、Header 透传、Consumer Group、SASL/TLS；`Brokers`/SASL 凭据缺失 Fail-Fast 报错 |
-| `starters/prometheus` | `prometheus/client_golang` | 多实例独立 `prometheus.NewRegistry()`，提供 `/metrics` Handler 与防高基数 `httpserver.Middleware`（`r.Pattern` / `unmatched`） |
+| `starters/prometheus` | `prometheus/client_golang` | 多实例独立 `prometheus.NewRegistry()`，提供 `/metrics` Handler、`ObserveRequest` 及防高基数 `httpserver.Middleware`（`r.Pattern` / `unmatched`） |
+| `starters/ginserver` | `gin-gonic/gin` | 可选 Gin HTTP 服务 Starter（实现 `httpserver.Server`/`Router`），自动兼容 Go 1.22+ `{id}`→`:id` 与 `r.PathValue`，内置 `RequestID -> Prometheus -> Recovery -> AccessLog -> CORS` 链，导出 `Engine()`/`Group()`/`WrapMiddleware()` |
 
 ---
 
@@ -210,16 +211,16 @@ go run ./examples/minimal-app
 go work init .
 go work use ./starters/nacos ./starters/yamlconfig ./starters/postgres ./starters/valkey \
             ./starters/opensearch ./starters/gocron ./starters/s3 ./starters/llm \
-            ./starters/kafka ./starters/prometheus \
+            ./starters/kafka ./starters/prometheus ./starters/ginserver \
             ./modules/identity ./modules/authorization ./modules/organization \
             ./modules/navigation ./modules/audit ./modules/dict \
             ./examples/minimal-app
 
-# 全仓 26 个包无缓存竞态检测与单元测试
+# 全仓 27 个包无缓存竞态检测与单元测试
 go test -race -count=1 ./... \
   ./starters/nacos/... ./starters/yamlconfig/... ./starters/postgres/... ./starters/valkey/... \
   ./starters/opensearch/... ./starters/gocron/... ./starters/s3/... ./starters/llm/... \
-  ./starters/kafka/... ./starters/prometheus/... \
+  ./starters/kafka/... ./starters/prometheus/... ./starters/ginserver/... \
   ./modules/identity/... ./modules/authorization/... ./modules/organization/... \
   ./modules/navigation/... ./modules/audit/... ./modules/dict/... \
   ./examples/minimal-app/...
@@ -237,6 +238,7 @@ GOWORK=off go list -m all
 - [x] **Stage 4**：最小可运行示例（`examples/minimal-app`）与全仓验收
 - [x] **Stage 5**：`httpserver` 四大中间件、`starters/s3`、`starters/yamlconfig`、`starters/kafka`、`starters/prometheus`
 - [x] **Stage 6**：外部接入完备性自检、GitHub Actions CI 配置、`RELEASE.md` 发版指南与 `README.md` 终审
+- [x] **v0.1.1 升级包**：根内核 `config.Duration`/`config.SubKeys`、新增 `starters/ginserver`、核心 Starter 时长配置升级与 `identity` 状态常量导出
 
 ## 许可证
 

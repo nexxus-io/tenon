@@ -43,11 +43,12 @@ func TestPostgresThreeLayerBindAndPoolConfig(t *testing.T) {
 	src := config.NewMemorySource("cfg", map[string]any{
 		"postgres": map[string]any{
 			"primary": map[string]any{
-				"host":      "10.0.0.20",
-				"user":      "tenon",
-				"password":  "secret",
-				"database":  "tenon_core",
-				"max_conns": 40,
+				"host":              "10.0.0.20",
+				"user":              "tenon",
+				"password":          "secret",
+				"database":          "tenon_core",
+				"max_conns":         40,
+				"max_conn_lifetime": "45m",
 			},
 			"analytics": map[string]any{
 				"dsn": "postgres://ro:ro_pass@10.0.0.21:5433/tenon_bi?sslmode=require",

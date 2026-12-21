@@ -9,6 +9,13 @@ import (
 	"github.com/nexxus-io/tenon/errx"
 )
 
+const (
+	// UserStatusActive 表示用户账号处于正常启用状态。
+	UserStatusActive = "active"
+	// UserStatusDisabled 表示用户账号处于禁用状态。
+	UserStatusDisabled = "disabled"
+)
+
 var (
 	ErrUserNotFound         = errx.NotFound("IDENTITY_USER_NOT_FOUND", "用户不存在")
 	ErrDuplicateUser        = errx.Conflict("IDENTITY_DUPLICATE_USER", "用户名、邮箱或手机号已存在")
@@ -231,7 +238,7 @@ func (s *Service) Login(ctx context.Context, account, plainPassword, clientIP, u
 		return TokenPair{}, err
 	}
 
-	if user.Status != "active" {
+	if user.Status != UserStatusActive {
 		s.writeLoginLog(ctx, user.UserID, trimmedAccount, "", clientIP, userAgent, "failed", "user_disabled", now)
 		return TokenPair{}, ErrUserDisabled
 	}
@@ -377,7 +384,7 @@ func (s *Service) CreateUser(ctx context.Context, username, plainPassword, displ
 		Email:        strings.ToLower(strings.TrimSpace(email)),
 		DisplayName:  strings.TrimSpace(displayName),
 		PasswordHash: hash,
-		Status:       "active",
+		Status:       UserStatusActive,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -394,13 +401,13 @@ func (s *Service) GetUser(ctx context.Context, userID string) (User, error) {
 
 // SetUserStatus 启用或禁用用户，禁用时同步吊销全部活跃会话。
 func (s *Service) SetUserStatus(ctx context.Context, userID, status string) error {
-	if status != "active" && status != "disabled" {
+	if status != UserStatusActive && status != UserStatusDisabled {
 		return errx.BadRequest("IDENTITY_INVALID_STATUS", "无效的用户状态")
 	}
 	if err := s.users.SetStatus(ctx, userID, status, s.nowFn()); err != nil {
 		return err
 	}
-	return s.sessions.SetUserEnabled(ctx, userID, status == "active")
+	return s.sessions.SetUserEnabled(ctx, userID, status == UserStatusActive)
 }
 
 // ChangePassword 修改当前用户密码并吊销所有既有会话。

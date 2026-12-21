@@ -3,16 +3,16 @@ module github.com/nexxus-io/tenon/examples/minimal-app
 go 1.26.0
 
 require (
-	github.com/nexxus-io/tenon v0.0.0
-	github.com/nexxus-io/tenon/modules/audit v0.0.0
-	github.com/nexxus-io/tenon/modules/authorization v0.0.0
-	github.com/nexxus-io/tenon/modules/dict v0.0.0
-	github.com/nexxus-io/tenon/modules/identity v0.0.0
-	github.com/nexxus-io/tenon/modules/navigation v0.0.0
-	github.com/nexxus-io/tenon/modules/organization v0.0.0
-	github.com/nexxus-io/tenon/starters/nacos v0.0.0
-	github.com/nexxus-io/tenon/starters/postgres v0.0.0
-	github.com/nexxus-io/tenon/starters/valkey v0.0.0
+	github.com/nexxus-io/tenon v0.1.0
+	github.com/nexxus-io/tenon/modules/audit v0.1.0
+	github.com/nexxus-io/tenon/modules/authorization v0.1.0
+	github.com/nexxus-io/tenon/modules/dict v0.1.0
+	github.com/nexxus-io/tenon/modules/identity v0.1.0
+	github.com/nexxus-io/tenon/modules/navigation v0.1.0
+	github.com/nexxus-io/tenon/modules/organization v0.1.0
+	github.com/nexxus-io/tenon/starters/nacos v0.1.0
+	github.com/nexxus-io/tenon/starters/postgres v0.1.0
+	github.com/nexxus-io/tenon/starters/valkey v0.1.0
 )
 
 require (
@@ -72,23 +72,11 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.1.0 // indirect
+	google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-)
-
-replace (
-	github.com/nexxus-io/tenon => ../..
-	github.com/nexxus-io/tenon/modules/audit => ../../modules/audit
-	github.com/nexxus-io/tenon/modules/authorization => ../../modules/authorization
-	github.com/nexxus-io/tenon/modules/dict => ../../modules/dict
-	github.com/nexxus-io/tenon/modules/identity => ../../modules/identity
-	github.com/nexxus-io/tenon/modules/navigation => ../../modules/navigation
-	github.com/nexxus-io/tenon/modules/organization => ../../modules/organization
-	github.com/nexxus-io/tenon/starters/nacos => ../../starters/nacos
-	github.com/nexxus-io/tenon/starters/postgres => ../../starters/postgres
-	github.com/nexxus-io/tenon/starters/valkey => ../../starters/valkey
 )

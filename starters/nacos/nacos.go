@@ -40,7 +40,7 @@ type Config struct {
 	Password            string        `json:"password"`
 	AccessKey           string        `json:"access_key"`
 	SecretKey           string        `json:"secret_key"`
-	Timeout             time.Duration `json:"timeout"`
+	Timeout             config.Duration `json:"timeout"`
 	LogDir              string        `json:"log_dir"`
 	CacheDir            string        `json:"cache_dir"`
 	LogLevel            string        `json:"log_level"`
@@ -55,7 +55,7 @@ func DefaultConfig() Config {
 		InstanceName:        "nacos",
 		Group:               "DEFAULT_GROUP",
 		Format:              FormatYAML,
-		Timeout:             5 * time.Second,
+		Timeout:             config.Duration(5 * time.Second),
 		LogDir:              filepath.Join(baseTmp, "log"),
 		CacheDir:            filepath.Join(baseTmp, "cache"),
 		LogLevel:            "warn",
@@ -86,7 +86,7 @@ func (c Config) Validate() error {
 	if format != FormatYAML && format != FormatJSON {
 		return fmt.Errorf("nacos: unsupported format %q (allowed: yaml, json)", c.Format)
 	}
-	if c.Timeout <= 0 {
+	if c.Timeout.Std() <= 0 {
 		return errors.New("nacos: timeout must be positive")
 	}
 	return nil
@@ -127,7 +127,7 @@ func WithAuth(username, password string) Option {
 }
 
 func WithTimeout(d time.Duration) Option {
-	return func(c *Config) { c.Timeout = d }
+	return func(c *Config) { c.Timeout = config.Duration(d) }
 }
 
 func WithLogDir(dir string) Option {
@@ -329,7 +329,7 @@ func defaultClientFactory(cfg Config) (configClient, error) {
 
 	clientConfig := constant.NewClientConfig(
 		constant.WithNamespaceId(cfg.NamespaceID),
-		constant.WithTimeoutMs(uint64(cfg.Timeout.Milliseconds())),
+		constant.WithTimeoutMs(uint64(cfg.Timeout.Std().Milliseconds())),
 		constant.WithNotLoadCacheAtStart(cfg.NotLoadCacheAtStart),
 		constant.WithLogDir(cfg.LogDir),
 		constant.WithCacheDir(cfg.CacheDir),

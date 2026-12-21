@@ -23,8 +23,8 @@ type Config struct {
 	Password           string        `json:"password"`
 	AllowEmptyPassword bool          `json:"allow_empty_password"`
 	DB                 int           `json:"db"`
-	DialTimeout        time.Duration `json:"dial_timeout"`
-	ConnWriteTimeout   time.Duration `json:"conn_write_timeout"`
+	DialTimeout        config.Duration `json:"dial_timeout"`
+	ConnWriteTimeout   config.Duration `json:"conn_write_timeout"`
 	DisableCache       bool          `json:"disable_cache"`
 	ClientName         string        `json:"client_name"`
 }
@@ -35,8 +35,8 @@ func DefaultConfig() Config {
 	return Config{
 		InstanceName:     "valkey",
 		DB:               0,
-		DialTimeout:      5 * time.Second,
-		ConnWriteTimeout: 5 * time.Second,
+		DialTimeout:      config.Duration(5 * time.Second),
+		ConnWriteTimeout: config.Duration(5 * time.Second),
 		DisableCache:     true,
 	}
 }
@@ -60,10 +60,10 @@ func (c Config) Validate() error {
 	if c.DB < 0 {
 		return errors.New("valkey: db cannot be negative")
 	}
-	if c.DialTimeout <= 0 {
+	if c.DialTimeout.Std() <= 0 {
 		return errors.New("valkey: dial_timeout must be positive")
 	}
-	if c.ConnWriteTimeout <= 0 {
+	if c.ConnWriteTimeout.Std() <= 0 {
 		return errors.New("valkey: conn_write_timeout must be positive")
 	}
 	return nil
@@ -81,10 +81,10 @@ func (c Config) BuildClientOption() vk.ClientOption {
 		Password:         c.Password,
 		SelectDB:         c.DB,
 		DisableCache:     c.DisableCache,
-		ConnWriteTimeout: c.ConnWriteTimeout,
+		ConnWriteTimeout: c.ConnWriteTimeout.Std(),
 		ClientName:       c.ClientName,
 		Dialer: net.Dialer{
-			Timeout: c.DialTimeout,
+			Timeout: c.DialTimeout.Std(),
 		},
 	}
 }
@@ -120,11 +120,11 @@ func WithDB(db int) Option {
 }
 
 func WithDialTimeout(d time.Duration) Option {
-	return func(c *Config) { c.DialTimeout = d }
+	return func(c *Config) { c.DialTimeout = config.Duration(d) }
 }
 
 func WithConnWriteTimeout(d time.Duration) Option {
-	return func(c *Config) { c.ConnWriteTimeout = d }
+	return func(c *Config) { c.ConnWriteTimeout = config.Duration(d) }
 }
 
 func WithDisableCache(disable bool) Option {
@@ -217,7 +217,7 @@ func (s *Starter) Start(ctx context.Context) error {
 		return fmt.Errorf("valkey: create client failed: %w", err)
 	}
 
-	pingCtx, cancel := context.WithTimeout(ctx, s.cfg.DialTimeout)
+	pingCtx, cancel := context.WithTimeout(ctx, s.cfg.DialTimeout.Std())
 	defer cancel()
 	if err := handle.Ping(pingCtx); err != nil {
 		handle.Close()

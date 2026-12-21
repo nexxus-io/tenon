@@ -34,6 +34,7 @@ jobs:
             ./starters/llm \
             ./starters/kafka \
             ./starters/prometheus \
+            ./starters/ginserver \
             ./modules/identity \
             ./modules/authorization \
             ./modules/organization \
@@ -42,7 +43,7 @@ jobs:
             ./modules/dict \
             ./examples/minimal-app
 
-      - name: Run full race test suite (26 packages)
+      - name: Run full race test suite (27 packages)
         run: |
           go test -race -count=1 \
             ./... \
@@ -56,6 +57,7 @@ jobs:
             ./starters/llm/... \
             ./starters/kafka/... \
             ./starters/prometheus/... \
+            ./starters/ginserver/... \
             ./modules/identity/... \
             ./modules/authorization/... \
             ./modules/organization/... \
@@ -64,7 +66,7 @@ jobs:
             ./modules/dict/... \
             ./examples/minimal-app/...
 
-      - name: Run go vet (26 packages)
+      - name: Run go vet (27 packages)
         run: |
           go vet \
             ./... \
@@ -78,6 +80,7 @@ jobs:
             ./starters/llm/... \
             ./starters/kafka/... \
             ./starters/prometheus/... \
+            ./starters/ginserver/... \
             ./modules/identity/... \
             ./modules/authorization/... \
             ./modules/organization/... \

@@ -48,9 +48,10 @@ func TestValkeyMultiInstanceDBIsolation(t *testing.T) {
 				"db":       0,
 			},
 			"cache": map[string]any{
-				"addrs":    []string{"10.0.0.31:6379"},
-				"password": "cache-secret",
-				"db":       1,
+				"addrs":              []string{"10.0.0.31:6379"},
+				"password":           "cache-secret",
+				"db":                 1,
+				"conn_write_timeout": "8s",
 			},
 		},
 	})

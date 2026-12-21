@@ -206,25 +206,34 @@ func (s *Starter) RegisterRoute(router httpserver.Router) {
 	router.Handle("GET "+s.cfg.Path, s.Handler())
 }
 
+// OnInFlightChange 调整当前并发处理中的 HTTP 请求计数（供 ginserver 等外部适配层直接复用）。
+func (s *Starter) OnInFlightChange(delta float64) {
+	s.inFlight.Add(delta)
+}
+
+// ObserveRequest 记录单次 HTTP 请求总数与耗时分布（供 ginserver 等外部适配层按精准路由模板打点）。
+func (s *Starter) ObserveRequest(method, route string, status int, duration time.Duration) {
+	if strings.TrimSpace(route) == "" {
+		route = "unmatched"
+	}
+	statusStr := strconv.Itoa(status)
+	s.requestsTotal.WithLabelValues(method, route, statusStr).Inc()
+	s.requestDuration.WithLabelValues(method, route, statusStr).Observe(duration.Seconds())
+}
+
 // Middleware 返回标准 Tenon HTTP 指标采集中间件。
 // route 标签优先使用 Go 1.23+ r.Pattern，未命中路由时归一为 "unmatched"，防止高基数标签爆炸。
 func (s *Starter) Middleware() httpserver.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.inFlight.Inc()
-			defer s.inFlight.Dec()
+			s.OnInFlightChange(1)
+			defer s.OnInFlightChange(-1)
 
 			start := time.Now()
 			rec := &statusCapture{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
 
-			route := strings.TrimSpace(r.Pattern)
-			if route == "" {
-				route = "unmatched"
-			}
-			status := strconv.Itoa(rec.status)
-			s.requestsTotal.WithLabelValues(r.Method, route, status).Inc()
-			s.requestDuration.WithLabelValues(r.Method, route, status).Observe(time.Since(start).Seconds())
+			s.ObserveRequest(r.Method, strings.TrimSpace(r.Pattern), rec.status, time.Since(start))
 		})
 	}
 }

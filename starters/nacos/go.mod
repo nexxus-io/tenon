@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
-	github.com/nexxus-io/tenon v0.0.0
+	github.com/nexxus-io/tenon v0.1.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -69,5 +69,3 @@ require (
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
 )
-
-replace github.com/nexxus-io/tenon => ../..

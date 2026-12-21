@@ -4,7 +4,7 @@ go 1.25
 
 require (
 	github.com/go-co-op/gocron/v2 v2.16.1
-	github.com/nexxus-io/tenon v0.0.0
+	github.com/nexxus-io/tenon v0.1.0
 )
 
 require (
@@ -13,5 +13,3 @@ require (
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
 )
-
-replace github.com/nexxus-io/tenon => ../..

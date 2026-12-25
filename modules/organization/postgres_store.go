@@ -265,6 +265,30 @@ func (s *PostgresOrgStore) ListUserMemberships(ctx context.Context, userID strin
 	return out, rows.Err()
 }
 
+// ListOrgMembers 查询指定组织下的全部有效成员归属记录。
+func (s *PostgresOrgStore) ListOrgMembers(ctx context.Context, orgID string) ([]Membership, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, org_id, is_primary, created_at, updated_at
+		FROM organization.user_organizations
+		WHERE org_id = $1 AND del_flag = 0
+		ORDER BY is_primary DESC, created_at ASC
+	`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Membership
+	for rows.Next() {
+		var m Membership
+		if err := rows.Scan(&m.ID, &m.UserID, &m.OrgID, &m.IsPrimary, &m.CreatedAt, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func scanOrg(row pgx.Row) (Organization, error) {
 	var o Organization
 	err := row.Scan(&o.ID, &o.OrgID, &o.ParentID, &o.Path, &o.Level, &o.Code, &o.Name, &o.OrgType, &o.SortOrder, &o.Status, &o.CreatedAt, &o.UpdatedAt)

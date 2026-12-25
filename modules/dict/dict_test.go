@@ -114,6 +114,17 @@ func (s *memDictStore) ListActiveItemsByType(_ context.Context, typeCode string)
 	}
 	return out, nil
 }
+func (s *memDictStore) ListAllItemsByType(_ context.Context, typeCode string) ([]DictItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []DictItem
+	for _, item := range s.items {
+		if item.TypeCode == typeCode {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
 
 type memDictCache struct {
 	mu      sync.Mutex
@@ -189,11 +200,26 @@ func TestDictCacheReadThroughInvalidationAndHTTPRoute(t *testing.T) {
 		t.Fatalf("expected cache invalidation and updated label, got items=%+v dbReads=%d err=%v", items, store.dbReads, err)
 	}
 
-	// 4. HTTP GET /api/v1/dict/{type_code}/items 验证
+	// 4. HTTP GET /api/v1/dict/{type_code}/items 与管理端包含 disabled 项验证
+	disabledItem, err := mod.Service().CreateItem(ctx, CreateItemInput{
+		TypeCode: "env_type",
+		Label:    "已废弃环境",
+		Value:    "legacy",
+	})
+	if err != nil {
+		t.Fatalf("CreateItem legacy failed: %v", err)
+	}
+	disabledStatus := "disabled"
+	if _, err := mod.Service().UpdateItem(ctx, disabledItem.ID, UpdateItemInput{Status: &disabledStatus}); err != nil {
+		t.Fatalf("UpdateItem disabled failed: %v", err)
+	}
+
 	srv := httpserver.New()
 	noopAuth := func(next http.Handler) http.Handler { return next }
 	mod.RegisterRoutes(srv.Router(), noopAuth)
+	mod.RegisterAdminRoutes(srv.Router(), noopAuth, nil)
 
+	// 业务读接口仅返回启用项
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/dict/env_type/items", nil))
 	if rec.Code != http.StatusOK {
@@ -204,5 +230,18 @@ func TestDictCacheReadThroughInvalidationAndHTTPRoute(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Label != "线上生产" {
 		t.Fatalf("unexpected HTTP dict response: %+v err=%v", resp, err)
+	}
+
+	// 管理接口返回包含 disabled 在内的完整字典项
+	recAdmin := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recAdmin, httptest.NewRequest(http.MethodGet, "/api/v1/admin/dict/types/env_type/items", nil))
+	if recAdmin.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin dict items, got %d body=%s", recAdmin.Code, recAdmin.Body.String())
+	}
+	var adminResp struct {
+		Items []DictItem `json:"items"`
+	}
+	if err := json.Unmarshal(recAdmin.Body.Bytes(), &adminResp); err != nil || len(adminResp.Items) != 2 {
+		t.Fatalf("expected 2 items (active + disabled) from admin endpoint, got %+v err=%v", adminResp, err)
 	}
 }

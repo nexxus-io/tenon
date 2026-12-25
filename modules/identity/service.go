@@ -14,6 +14,12 @@ const (
 	UserStatusActive = "active"
 	// UserStatusDisabled 表示用户账号处于禁用状态。
 	UserStatusDisabled = "disabled"
+
+	// 标准用户管理权限码常量。
+	PermUserRead          = "tenon:user:read"
+	PermUserCreate        = "tenon:user:create"
+	PermUserUpdate        = "tenon:user:update"
+	PermUserResetPassword = "tenon:user:reset-password"
 )
 
 var (
@@ -103,11 +109,29 @@ type RotateRefreshInput struct {
 	ReplayDetection bool
 }
 
+// ListUsersQuery 定义用户分页查询条件。
+type ListUsersQuery struct {
+	Keyword  string
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// UpdateUserInput 定义管理员编辑用户基本资料与状态的入参。
+type UpdateUserInput struct {
+	DisplayName *string `json:"display_name,omitempty"`
+	Phone       *string `json:"phone,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	Status      *string `json:"status,omitempty"`
+}
+
 // UserStore 定义权威用户存储接口（PostgreSQL 实现或单测桩）。
 type UserStore interface {
 	FindByLogin(ctx context.Context, account string) (User, error)
 	FindByUserID(ctx context.Context, userID string) (User, error)
+	ListUsers(ctx context.Context, q ListUsersQuery) ([]User, int64, error)
 	CreateUser(ctx context.Context, u User) error
+	UpdateUser(ctx context.Context, u User) error
 	UpdatePassword(ctx context.Context, userID, passwordHash string, mustChange bool, updatedAt time.Time) error
 	UpdateLastLogin(ctx context.Context, userID string, at time.Time) error
 	SetStatus(ctx context.Context, userID, status string, updatedAt time.Time) error
@@ -397,6 +421,70 @@ func (s *Service) CreateUser(ctx context.Context, username, plainPassword, displ
 // GetUser 查询用户详情。
 func (s *Service) GetUser(ctx context.Context, userID string) (User, error) {
 	return s.users.FindByUserID(ctx, userID)
+}
+
+// ListUsers 分页查询用户列表。
+func (s *Service) ListUsers(ctx context.Context, q ListUsersQuery) ([]User, int64, error) {
+	return s.users.ListUsers(ctx, q)
+}
+
+// UpdateUser 管理员编辑用户基本资料与状态；将状态切换为 disabled 时默认同步吊销全部既有活跃会话。
+func (s *Service) UpdateUser(ctx context.Context, userID string, in UpdateUserInput) (User, error) {
+	user, err := s.users.FindByUserID(ctx, strings.TrimSpace(userID))
+	if err != nil {
+		return User{}, err
+	}
+
+	statusChanged := false
+	if in.DisplayName != nil {
+		user.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.Phone != nil {
+		user.Phone = strings.TrimSpace(*in.Phone)
+	}
+	if in.Email != nil {
+		user.Email = strings.ToLower(strings.TrimSpace(*in.Email))
+	}
+	if in.Status != nil {
+		st := strings.TrimSpace(*in.Status)
+		if st != UserStatusActive && st != UserStatusDisabled {
+			return User{}, errx.BadRequest("IDENTITY_INVALID_STATUS", "无效的用户状态")
+		}
+		if st != user.Status {
+			user.Status = st
+			statusChanged = true
+		}
+	}
+	user.UpdatedAt = s.nowFn()
+
+	if err := s.users.UpdateUser(ctx, user); err != nil {
+		return User{}, err
+	}
+	if statusChanged {
+		if err := s.sessions.SetUserEnabled(ctx, user.UserID, user.Status == UserStatusActive); err != nil {
+			return User{}, err
+		}
+	}
+	return user, nil
+}
+
+// AdminResetPassword 管理员重置目标用户密码，并强制吊销其全部既有活跃会话。
+func (s *Service) AdminResetPassword(ctx context.Context, userID, newPassword string, mustChange bool) error {
+	if err := ValidatePasswordStrength(newPassword, s.policy.PasswordMinLen); err != nil {
+		return err
+	}
+	user, err := s.users.FindByUserID(ctx, strings.TrimSpace(userID))
+	if err != nil {
+		return err
+	}
+	newHash, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.users.UpdatePassword(ctx, user.UserID, newHash, mustChange, s.nowFn()); err != nil {
+		return err
+	}
+	return s.sessions.RevokeAllSessions(ctx, user.UserID)
 }
 
 // SetUserStatus 启用或禁用用户，禁用时同步吊销全部活跃会话。

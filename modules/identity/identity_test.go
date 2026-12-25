@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +57,33 @@ func (s *memUserStore) CreateUser(_ context.Context, u User) error {
 		if existing.Username == u.Username {
 			return ErrDuplicateUser
 		}
+	}
+	s.byUserID[u.UserID] = u
+	return nil
+}
+
+func (s *memUserStore) ListUsers(_ context.Context, q ListUsersQuery) ([]User, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kw := strings.ToLower(strings.TrimSpace(q.Keyword))
+	var out []User
+	for _, u := range s.byUserID {
+		if q.Status != "" && u.Status != q.Status {
+			continue
+		}
+		if kw != "" && !strings.Contains(strings.ToLower(u.Username), kw) && !strings.Contains(strings.ToLower(u.DisplayName), kw) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out, int64(len(out)), nil
+}
+
+func (s *memUserStore) UpdateUser(_ context.Context, u User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.byUserID[u.UserID]; !ok {
+		return ErrUserNotFound
 	}
 	s.byUserID[u.UserID] = u
 	return nil
@@ -345,5 +373,130 @@ func TestIdentityHTTPMiddlewareAndRoutes(t *testing.T) {
 	srv.Handler().ServeHTTP(meRec, meReq)
 	if meRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 /me, got %d body=%s", meRec.Code, meRec.Body.String())
+	}
+}
+
+func TestIdentityAdminRoutesRevokeSessionsAndRefreshCookie(t *testing.T) {
+	users := newMemUserStore()
+	sessions := newMemSessionStore()
+	mod, err := NewWithStores(users, sessions, Options{
+		Policy:              DefaultPolicy(),
+		EnableRefreshCookie: true,
+		RefreshCookieSecure: true,
+	})
+	if err != nil {
+		t.Fatalf("NewWithStores failed: %v", err)
+	}
+
+	srv := httpserver.New()
+	mod.RegisterRoutes(srv.Router())
+	noopAuth := func(next http.Handler) http.Handler { return next }
+	mod.RegisterAdminRoutes(srv.Router(), noopAuth, nil)
+
+	// 1. 管理员创建用户
+	createRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(`{"username":"charlie","password":"StrongPass#2026","display_name":"Charlie"}`)))
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 create user, got %d body=%s", createRec.Code, createRec.Body.String())
+	}
+	var created User
+	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+
+	// 2. 登录：同时返回 JSON 与 HttpOnly SameSite=Strict Refresh Cookie
+	loginRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(loginRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"account":"charlie","password":"StrongPass#2026"}`)))
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 login, got %d", loginRec.Code)
+	}
+	var pair TokenPair
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &pair)
+
+	var refreshCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == "tenon_refresh_token" {
+			refreshCookie = c
+		}
+	}
+	if refreshCookie == nil || !refreshCookie.HttpOnly || refreshCookie.SameSite != http.SameSiteStrictMode || !refreshCookie.Secure {
+		t.Fatalf("expected HttpOnly Strict Secure refresh cookie, got %+v", refreshCookie)
+	}
+
+	// 3. 刷新：优先使用 Cookie（无需传 Body）
+	refreshReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	refreshReq.AddCookie(refreshCookie)
+	refreshRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(refreshRec, refreshReq)
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 cookie refresh, got %d body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var rotated TokenPair
+	_ = json.Unmarshal(refreshRec.Body.Bytes(), &rotated)
+
+	// 4. 刷新：Cookie 为空时回退 JSON Body
+	bodyRefreshRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(bodyRefreshRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", strings.NewReader(`{"refresh_token":"`+rotated.RefreshToken+`"}`)))
+	if bodyRefreshRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 body fallback refresh, got %d body=%s", bodyRefreshRec.Code, bodyRefreshRec.Body.String())
+	}
+	var rotated2 TokenPair
+	_ = json.Unmarshal(bodyRefreshRec.Body.Bytes(), &rotated2)
+
+	// 5. 管理员禁用用户：自动吊销该用户全部既有活跃会话
+	disableRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(disableRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/users/"+created.UserID, strings.NewReader(`{"status":"disabled"}`)))
+	if disableRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 disable user, got %d body=%s", disableRec.Code, disableRec.Body.String())
+	}
+	if _, err := mod.Service().Authenticate(context.Background(), rotated2.AccessToken); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected session revoked after disabling user, got %v", err)
+	}
+
+	// 6. 重新启用并登录，再验证管理员重置密码默认 must_change_password=true 且吊销全部会话
+	enableRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(enableRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/users/"+created.UserID, strings.NewReader(`{"status":"active"}`)))
+	if enableRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 re-enable user, got %d", enableRec.Code)
+	}
+	pair2, err := mod.Service().Login(context.Background(), "charlie", "StrongPass#2026", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatalf("re-login failed: %v", err)
+	}
+	resetRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(resetRec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/users/"+created.UserID+"/reset-password", strings.NewReader(`{"new_password":"NewStrong#2026"}`)))
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 reset password, got %d body=%s", resetRec.Code, resetRec.Body.String())
+	}
+	updatedUser, _ := mod.Service().GetUser(context.Background(), created.UserID)
+	if !updatedUser.MustChangePassword {
+		t.Fatal("expected must_change_password default true after admin reset")
+	}
+	if _, err := mod.Service().Authenticate(context.Background(), pair2.AccessToken); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected session revoked after admin reset password, got %v", err)
+	}
+
+	// 7. 分页列表查询
+	listRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/users?keyword=charlie&status=active", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 list users, got %d body=%s", listRec.Code, listRec.Body.String())
+	}
+
+	// 8. 登出同步下发 MaxAge=-1 清除 Refresh Cookie
+	pair3, _ := mod.Service().Login(context.Background(), "charlie", "NewStrong#2026", "127.0.0.1", "test")
+	logoutReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	logoutReq.Header.Set("Authorization", "Bearer "+pair3.AccessToken)
+	logoutRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 logout, got %d", logoutRec.Code)
+	}
+	cleared := false
+	for _, c := range logoutRec.Result().Cookies() {
+		if c.Name == "tenon_refresh_token" && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("expected logout to clear refresh cookie with MaxAge=-1")
 	}
 }

@@ -26,6 +26,7 @@ func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver
 	wrap("tenon:org:create").HandleFunc("POST /", m.handleCreate)
 	wrap("tenon:org:update").HandleFunc("PUT /{id}", m.handleUpdate)
 	wrap("tenon:org:delete").HandleFunc("DELETE /{id}", m.handleDelete)
+	wrap("tenon:org:read").HandleFunc("GET /{id}/members", m.handleListMembers)
 	wrap("tenon:org:member-manage").HandleFunc("POST /{id}/members", m.handleAddMember)
 	wrap("tenon:org:member-manage").HandleFunc("DELETE /{id}/members/{user_id}", m.handleRemoveMember)
 }
@@ -74,6 +75,15 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (m *Module) handleListMembers(w http.ResponseWriter, r *http.Request) {
+	members, err := m.svc.ListMembers(r.Context(), r.PathValue("id"))
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, map[string]any{"items": members})
 }
 
 func (m *Module) handleAddMember(w http.ResponseWriter, r *http.Request) {

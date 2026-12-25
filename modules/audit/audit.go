@@ -76,11 +76,14 @@ func (e Event) Validate() error {
 
 // Query 定义审计事件列表查询条件。
 type Query struct {
-	ActorID  string
-	Outcome  string
-	Action   string
-	Page     int
-	PageSize int
+	ActorID    string
+	Outcome    string
+	Action     string
+	TargetKind string
+	From       *time.Time
+	To         *time.Time
+	Page       int
+	PageSize   int
 }
 
 // EventStore 定义审计持久化存储接口。
@@ -140,6 +143,15 @@ func (s *PostgresAuditStore) List(ctx context.Context, q Query) ([]Event, int64,
 	}
 	if v := strings.TrimSpace(q.Action); v != "" {
 		addCond("action = $%d", v)
+	}
+	if v := strings.TrimSpace(q.TargetKind); v != "" {
+		addCond("target_kind = $%d", v)
+	}
+	if q.From != nil {
+		addCond("occurred_at >= $%d", q.From.UTC())
+	}
+	if q.To != nil {
+		addCond("occurred_at <= $%d", q.To.UTC())
 	}
 
 	where := ""
@@ -281,12 +293,34 @@ func (m *Module) RegisterRoutes(router httpserver.Router, authMW httpserver.Midd
 		q := r.URL.Query()
 		page, _ := strconv.Atoi(q.Get("page"))
 		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+
+		var fromPtr, toPtr *time.Time
+		if raw := strings.TrimSpace(q.Get("from")); raw != "" {
+			parsed, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				httpserver.WriteError(w, errx.BadRequest("AUDIT_INVALID_TIME", "from 参数必须为合法的 RFC3339 时间格式"))
+				return
+			}
+			fromPtr = &parsed
+		}
+		if raw := strings.TrimSpace(q.Get("to")); raw != "" {
+			parsed, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				httpserver.WriteError(w, errx.BadRequest("AUDIT_INVALID_TIME", "to 参数必须为合法的 RFC3339 时间格式"))
+				return
+			}
+			toPtr = &parsed
+		}
+
 		items, total, err := m.svc.List(r.Context(), Query{
-			ActorID:  q.Get("actor_id"),
-			Outcome:  q.Get("outcome"),
-			Action:   q.Get("action"),
-			Page:     page,
-			PageSize: pageSize,
+			ActorID:    q.Get("actor_id"),
+			Outcome:    q.Get("outcome"),
+			Action:     q.Get("action"),
+			TargetKind: q.Get("target_kind"),
+			From:       fromPtr,
+			To:         toPtr,
+			Page:       page,
+			PageSize:   pageSize,
 		})
 		if err != nil {
 			httpserver.WriteError(w, err)

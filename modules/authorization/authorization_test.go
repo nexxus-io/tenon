@@ -2,9 +2,11 @@ package authorization
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -75,6 +77,59 @@ func (s *memAuthzStore) ListRoles(_ context.Context) ([]Role, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+func (s *memAuthzStore) GetRoleByID(_ context.Context, roleID string) (Role, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.roles[roleID]
+	if !ok {
+		return Role{}, ErrRoleNotFound
+	}
+	return r, nil
+}
+
+func (s *memAuthzStore) UpdateRole(_ context.Context, role Role) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.roles[role.RoleID]; !ok {
+		return ErrRoleNotFound
+	}
+	s.roles[role.RoleID] = role
+	return nil
+}
+
+func (s *memAuthzStore) DeleteRole(_ context.Context, roleID string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.roles[roleID]
+	if !ok {
+		return ErrRoleNotFound
+	}
+	if r.IsSystem {
+		return ErrSystemRoleProtected
+	}
+	delete(s.roles, roleID)
+	delete(s.rolePerms, roleID)
+	for uid, rids := range s.userRoles {
+		var kept []string
+		for _, id := range rids {
+			if id != roleID {
+				kept = append(kept, id)
+			}
+		}
+		s.userRoles[uid] = kept
+	}
+	return nil
+}
+
+func (s *memAuthzStore) ListRolePermissions(_ context.Context, roleID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.roles[roleID]; !ok {
+		return nil, ErrRoleNotFound
+	}
+	return append([]string(nil), s.rolePerms[roleID]...), nil
 }
 
 func (s *memAuthzStore) SetRolePermissions(_ context.Context, roleID string, permCodes []string, _ time.Time) error {
@@ -264,5 +319,63 @@ func TestAuthorizationHTTPMiddleware(t *testing.T) {
 	srv.Handler().ServeHTTP(rec403, req403)
 	if rec403.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d", rec403.Code)
+	}
+}
+
+func TestAuthorizationRoleCRUDAndSystemRoleProtection(t *testing.T) {
+	store := newMemAuthzStore()
+	cache := newMemAuthzCache()
+	mod, _ := NewWithStores(store, cache, Options{})
+	ctx := context.Background()
+	_ = mod.Start(ctx)
+	_ = mod.Service().AssignUserRoles(ctx, "usr_super", []string{"rol_super"})
+
+	srv := httpserver.New()
+	noopAuth := func(next http.Handler) http.Handler { return next }
+	extractSuper := func(context.Context) (string, bool) { return "usr_super", true }
+	mod.RegisterAdminRoutes(srv.Router(), noopAuth, extractSuper)
+
+	// 1. 禁止删除系统内置角色 super_admin
+	delSysRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(delSysRec, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/authz/roles/rol_super", nil))
+	if delSysRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 deleting system role, got %d body=%s", delSysRec.Code, delSysRec.Body.String())
+	}
+
+	// 2. 创建自定义角色、配置权限并查询权限列表
+	role, err := mod.Service().CreateRole(ctx, "auditor", "审计员", "只读审计")
+	if err != nil {
+		t.Fatalf("CreateRole failed: %v", err)
+	}
+	_ = mod.Service().SetRolePermissions(ctx, role.RoleID, []string{"tenon:audit:read", "tenon:role:read"})
+
+	getPermsRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(getPermsRec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/authz/roles/"+role.RoleID+"/permissions", nil))
+	if getPermsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 get role permissions, got %d body=%s", getPermsRec.Code, getPermsRec.Body.String())
+	}
+	var permsResp struct {
+		Permissions []string `json:"permissions"`
+	}
+	if err := json.Unmarshal(getPermsRec.Body.Bytes(), &permsResp); err != nil || len(permsResp.Permissions) != 2 {
+		t.Fatalf("unexpected role permissions response: %+v err=%v", permsResp, err)
+	}
+
+	// 3. 编辑自定义角色名称与描述
+	updRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(updRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/authz/roles/"+role.RoleID, strings.NewReader(`{"name":"高级审计员","description":"更新描述"}`)))
+	if updRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 update role, got %d body=%s", updRec.Code, updRec.Body.String())
+	}
+
+	// 4. 删除自定义角色应成功并清理权限与用户绑定
+	_ = mod.Service().AssignUserRoles(ctx, "usr_auditor", []string{role.RoleID})
+	delRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/authz/roles/"+role.RoleID, nil))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 delete custom role, got %d body=%s", delRec.Code, delRec.Body.String())
+	}
+	if _, err := mod.Service().ListRolePermissions(ctx, role.RoleID); !errors.Is(err, ErrRoleNotFound) {
+		t.Fatalf("expected ErrRoleNotFound after deletion, got %v", err)
 	}
 }

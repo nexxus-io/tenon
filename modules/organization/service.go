@@ -76,6 +76,13 @@ type AuthzInvalidator interface {
 	InvalidateUsers(ctx context.Context, userIDs ...string) error
 }
 
+// OrgMember 表示组织成员列表视图项。
+type OrgMember struct {
+	UserID    string    `json:"user_id"`
+	IsPrimary bool      `json:"is_primary"`
+	JoinedAt  time.Time `json:"joined_at"`
+}
+
 // OrgStore 定义组织与归属关系的持久化存储接口。
 type OrgStore interface {
 	Ping(ctx context.Context) error
@@ -91,6 +98,7 @@ type OrgStore interface {
 	AddMembership(ctx context.Context, m Membership) error
 	RemoveMembership(ctx context.Context, userID, orgID string, updatedAt time.Time) error
 	ListUserMemberships(ctx context.Context, userID string) ([]Membership, error)
+	ListOrgMembers(ctx context.Context, orgID string) ([]Membership, error)
 }
 
 // Service 实现统一组织树与多组织归属的核心业务逻辑。
@@ -352,4 +360,28 @@ func (s *Service) ListUserOrgIDs(ctx context.Context, userID string) ([]string, 
 		}
 	}
 	return orgIDs, primaryOrgID, nil
+}
+
+// ListMembers 查询指定组织（支持传入 org_id）下的有效成员列表。
+func (s *Service) ListMembers(ctx context.Context, orgID string) ([]OrgMember, error) {
+	trimmed := strings.TrimSpace(orgID)
+	if trimmed == "" {
+		return nil, ErrInvalidOrganization
+	}
+	if _, err := s.store.GetOrgByOrgID(ctx, trimmed); err != nil {
+		return nil, err
+	}
+	memberships, err := s.store.ListOrgMembers(ctx, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OrgMember, 0, len(memberships))
+	for _, m := range memberships {
+		out = append(out, OrgMember{
+			UserID:    m.UserID,
+			IsPrimary: m.IsPrimary,
+			JoinedAt:  m.CreatedAt,
+		})
+	}
+	return out, nil
 }

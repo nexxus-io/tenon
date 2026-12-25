@@ -110,6 +110,7 @@ type DictStore interface {
 	UpdateItem(ctx context.Context, item DictItem) error
 	SoftDeleteItem(ctx context.Context, id string, updatedAt time.Time) error
 	ListActiveItemsByType(ctx context.Context, typeCode string) ([]DictItem, error)
+	ListAllItemsByType(ctx context.Context, typeCode string) ([]DictItem, error)
 }
 
 // DictCache 定义字典项缓存接口（由 Valkey 实现，读穿透 + 写删主动失效）。
@@ -336,6 +337,28 @@ func (s *PostgresDictStore) ListActiveItemsByType(ctx context.Context, typeCode 
 	return out, rows.Err()
 }
 
+func (s *PostgresDictStore) ListAllItemsByType(ctx context.Context, typeCode string) ([]DictItem, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, type_code, label, value, sort_order, is_default, status, extra, remark, created_at, updated_at
+		FROM dict.dict_items
+		WHERE type_code = $1 AND del_flag = 0
+		ORDER BY sort_order ASC, created_at ASC
+	`, typeCode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DictItem
+	for rows.Next() {
+		var item DictItem
+		if err := rows.Scan(&item.ID, &item.TypeCode, &item.Label, &item.Value, &item.SortOrder, &item.IsDefault, &item.Status, &item.Extra, &item.Remark, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // Service 实现字典管理与 Valkey 缓存读穿透/主动失效逻辑。
 type Service struct {
 	store DictStore
@@ -518,6 +541,22 @@ func (s *Service) ListItemsByType(ctx context.Context, typeCode string) ([]DictI
 	return items, nil
 }
 
+// ListAllItemsByType 查询指定字典类型的完整字典项列表（含 disabled，供管理后台使用，不走启用项缓存）。
+func (s *Service) ListAllItemsByType(ctx context.Context, typeCode string) ([]DictItem, error) {
+	code := strings.TrimSpace(typeCode)
+	if code == "" {
+		return nil, ErrInvalidDict
+	}
+	items, err := s.store.ListAllItemsByType(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []DictItem{}
+	}
+	return items, nil
+}
+
 // Options 定义 dict 模块装配参数。
 type Options struct {
 	ValkeyKeyPrefix string
@@ -605,6 +644,14 @@ func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver
 			return
 		}
 		httpserver.WriteJSON(w, http.StatusCreated, t)
+	})
+	wrap("tenon:dict:read").HandleFunc("GET /types/{code}/items", func(w http.ResponseWriter, r *http.Request) {
+		items, err := m.svc.ListAllItemsByType(r.Context(), r.PathValue("code"))
+		if err != nil {
+			httpserver.WriteError(w, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	})
 	wrap("tenon:dict:delete").HandleFunc("DELETE /types/{code}", func(w http.ResponseWriter, r *http.Request) {
 		if err := m.svc.DeleteType(r.Context(), r.PathValue("code")); err != nil {

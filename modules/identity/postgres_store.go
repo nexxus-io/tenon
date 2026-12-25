@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -125,6 +126,92 @@ func (s *PostgresUserStore) SetStatus(ctx context.Context, userID, status string
 		WHERE del_flag = 0 AND user_id = $1
 	`, userID, status, updatedAt)
 	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
+// ListUsers 分页查询未逻辑删除的用户列表，支持 keyword（用户名/显示名/邮箱/手机号）与 status 筛选。
+func (s *PostgresUserStore) ListUsers(ctx context.Context, q ListUsersQuery) ([]User, int64, error) {
+	page := max(q.Page, 1)
+	pageSize := q.PageSize
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 20
+	}
+
+	conds := []string{"del_flag = 0"}
+	var args []any
+	addCond := func(expr string, val any) {
+		args = append(args, val)
+		conds = append(conds, fmt.Sprintf(expr, len(args)))
+	}
+	if status := strings.TrimSpace(q.Status); status != "" {
+		addCond("status = $%d", status)
+	}
+	if kw := strings.TrimSpace(q.Keyword); kw != "" {
+		like := "%" + strings.ToLower(kw) + "%"
+		args = append(args, like)
+		idx := len(args)
+		conds = append(conds, fmt.Sprintf("(lower(username) LIKE $%d OR lower(display_name) LIKE $%d OR lower(COALESCE(email, '')) LIKE $%d OR COALESCE(phone, '') LIKE $%d)", idx, idx, idx, idx))
+	}
+
+	where := " WHERE " + strings.Join(conds, " AND ")
+	var total int64
+	if err := s.pool.QueryRow(ctx, "SELECT count(1) FROM identity.users"+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limitArg := len(args) + 1
+	offsetArg := len(args) + 2
+	listArgs := append(append([]any(nil), args...), pageSize, (page-1)*pageSize)
+	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
+		SELECT id, user_id, username, COALESCE(phone, ''), COALESCE(email, ''), display_name,
+		       password_hash, status, must_change_password, last_login_at, created_at, updated_at
+		FROM identity.users %s
+		ORDER BY created_at DESC, id DESC
+		LIMIT $%d OFFSET $%d
+	`, where, limitArg, offsetArg), listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var out []User
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(
+			&u.ID, &u.UserID, &u.Username, &u.Phone, &u.Email, &u.DisplayName,
+			&u.PasswordHash, &u.Status, &u.MustChangePassword, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, u)
+	}
+	return out, total, rows.Err()
+}
+
+// UpdateUser 更新用户基本资料与状态。
+func (s *PostgresUserStore) UpdateUser(ctx context.Context, u User) error {
+	var phone, email any
+	if strings.TrimSpace(u.Phone) != "" {
+		phone = strings.TrimSpace(u.Phone)
+	}
+	if strings.TrimSpace(u.Email) != "" {
+		email = strings.ToLower(strings.TrimSpace(u.Email))
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE identity.users
+		SET display_name = $2, phone = $3, email = $4, status = $5, updated_at = $6
+		WHERE del_flag = 0 AND user_id = $1
+	`, u.UserID, u.DisplayName, phone, email, u.Status, u.UpdatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return ErrDuplicateUser
+		}
 		return err
 	}
 	if tag.RowsAffected() == 0 {

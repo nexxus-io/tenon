@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -61,6 +62,24 @@ func (s *memMenuStore) CountChildren(_ context.Context, id string) (int, error) 
 		}
 	}
 	return n, nil
+}
+func (s *memMenuStore) UpdateMenuSubtree(_ context.Context, m Menu, oldPath string, levelDelta int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.menus[m.ID]; !ok {
+		return ErrMenuNotFound
+	}
+	s.menus[m.ID] = m
+	if oldPath != m.Path {
+		for id, cur := range s.menus {
+			if id != m.ID && strings.HasPrefix(cur.Path, oldPath) {
+				cur.Path = m.Path + strings.TrimPrefix(cur.Path, oldPath)
+				cur.Level += levelDelta
+				s.menus[id] = cur
+			}
+		}
+	}
+	return nil
 }
 func (s *memMenuStore) SoftDeleteMenu(_ context.Context, id string, _ time.Time) error {
 	s.mu.Lock()
@@ -133,5 +152,45 @@ func TestNavigationMenusMePermissionFilterAndEmptyDirPrune(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 {
 		t.Fatalf("unexpected HTTP menu response: %+v err=%v", resp, err)
+	}
+}
+
+func TestNavigationUpdateAndCycleGuard(t *testing.T) {
+	store := newMemMenuStore()
+	mod, _ := NewWithStore(store, Options{})
+	ctx := context.Background()
+
+	root, _ := mod.Service().Create(ctx, CreateMenuInput{Name: "根目录", MenuType: "directory"})
+	child, _ := mod.Service().Create(ctx, CreateMenuInput{ParentID: root.ID, Name: "子目录", MenuType: "directory"})
+	leaf, _ := mod.Service().Create(ctx, CreateMenuInput{ParentID: child.ID, Name: "叶子菜单", MenuType: "menu", RoutePath: "/leaf"})
+
+	srv := httpserver.New()
+	noopAuth := func(next http.Handler) http.Handler { return next }
+	mod.RegisterAdminRoutes(srv.Router(), noopAuth, nil)
+
+	// 1. 禁止将父菜单移动到自身下（409）
+	selfRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(selfRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/navigation/menus/"+root.ID, strings.NewReader(`{"parent_id":"`+root.ID+`"}`)))
+	if selfRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 self cycle, got %d body=%s", selfRec.Code, selfRec.Body.String())
+	}
+
+	// 2. 禁止将父菜单移动到子孙节点下（409）
+	descRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(descRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/navigation/menus/"+root.ID, strings.NewReader(`{"parent_id":"`+leaf.ID+`"}`)))
+	if descRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 descendant cycle, got %d body=%s", descRec.Code, descRec.Body.String())
+	}
+
+	// 3. 合法编辑名称、图标、排序与路由
+	updRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(updRec, httptest.NewRequest(http.MethodPut, "/api/v1/admin/navigation/menus/"+leaf.ID, strings.NewReader(`{"name":"新叶子","icon":"star","sort_order":9,"visible":false}`)))
+	if updRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 update menu, got %d body=%s", updRec.Code, updRec.Body.String())
+	}
+	var updated Menu
+	_ = json.Unmarshal(updRec.Body.Bytes(), &updated)
+	if updated.Name != "新叶子" || updated.Icon != "star" || updated.SortOrder != 9 || updated.Visible {
+		t.Fatalf("unexpected updated menu: %+v", updated)
 	}
 }

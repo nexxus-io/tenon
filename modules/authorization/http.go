@@ -48,8 +48,17 @@ func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver
 	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:read")).
 		HandleFunc("GET /roles", m.handleListRoles)
 
+	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:read")).
+		HandleFunc("GET /roles/{role_id}/permissions", m.handleGetRolePermissions)
+
 	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:create")).
 		HandleFunc("POST /roles", m.handleCreateRole)
+
+	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:update")).
+		HandleFunc("PUT /roles/{role_id}", m.handleUpdateRole)
+
+	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:delete")).
+		HandleFunc("DELETE /roles/{role_id}", m.handleDeleteRole)
 
 	admin.Group("", m.RequirePermission(userIDFromCtx, "tenon:role:update")).
 		HandleFunc("PUT /roles/{role_id}/permissions", m.handleSetRolePermissions)
@@ -86,6 +95,37 @@ func (m *Module) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteJSON(w, http.StatusCreated, role)
+}
+
+func (m *Module) handleGetRolePermissions(w http.ResponseWriter, r *http.Request) {
+	perms, err := m.svc.ListRolePermissions(r.Context(), r.PathValue("role_id"))
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, map[string]any{"permissions": perms})
+}
+
+func (m *Module) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
+	var in UpdateRoleInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpserver.WriteError(w, errx.BadRequest("AUTHZ_BAD_REQUEST", "请求体格式错误"))
+		return
+	}
+	role, err := m.svc.UpdateRole(r.Context(), r.PathValue("role_id"), in)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, role)
+}
+
+func (m *Module) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
+	if err := m.svc.DeleteRole(r.Context(), r.PathValue("role_id")); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (m *Module) handleSetRolePermissions(w http.ResponseWriter, r *http.Request) {

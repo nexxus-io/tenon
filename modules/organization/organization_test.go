@@ -175,6 +175,18 @@ func (s *memOrgStore) ListUserMemberships(_ context.Context, userID string) ([]M
 	return out, nil
 }
 
+func (s *memOrgStore) ListOrgMembers(_ context.Context, orgID string) ([]Membership, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Membership
+	for _, m := range s.memberships {
+		if m.OrgID == orgID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
 type stubInvalidator struct {
 	mu    sync.Mutex
 	users []string
@@ -277,6 +289,19 @@ func TestOrganizationHTTPTreeRoute(t *testing.T) {
 	srv.Handler().ServeHTTP(addRec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/organizations/"+root.OrgID+"/members", addBody))
 	if addRec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 add member, got %d body=%s", addRec.Code, addRec.Body.String())
+	}
+
+	// 验证 GET /{id}/members 查询成员列表
+	listRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/organizations/"+root.OrgID+"/members", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 list members, got %d body=%s", listRec.Code, listRec.Body.String())
+	}
+	var listResp struct {
+		Items []OrgMember `json:"items"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil || len(listResp.Items) != 1 || listResp.Items[0].UserID != "usr_http_1" || !listResp.Items[0].IsPrimary {
+		t.Fatalf("unexpected list members response: %+v err=%v", listResp, err)
 	}
 
 	delRec := httptest.NewRecorder()

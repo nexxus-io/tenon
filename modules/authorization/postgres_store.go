@@ -172,6 +172,101 @@ func (s *PostgresAuthzStore) ListRoles(ctx context.Context) ([]Role, error) {
 	return out, rows.Err()
 }
 
+// GetRoleByID 按 role_id 查询有效角色。
+func (s *PostgresAuthzStore) GetRoleByID(ctx context.Context, roleID string) (Role, error) {
+	var r Role
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, role_id, code, name, description, is_system, status, created_at, updated_at
+		FROM authz.roles
+		WHERE role_id = $1 AND del_flag = 0
+	`, roleID).Scan(&r.ID, &r.RoleID, &r.Code, &r.Name, &r.Description, &r.IsSystem, &r.Status, &r.CreatedAt, &r.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Role{}, ErrRoleNotFound
+		}
+		return Role{}, err
+	}
+	return r, nil
+}
+
+// UpdateRole 更新自定义角色的名称与描述。
+func (s *PostgresAuthzStore) UpdateRole(ctx context.Context, role Role) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE authz.roles
+		SET name = $2, description = $3, updated_at = $4
+		WHERE role_id = $1 AND del_flag = 0
+	`, role.RoleID, role.Name, role.Description, role.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrRoleNotFound
+	}
+	return nil
+}
+
+// DeleteRole 逻辑删除自定义角色并清理角色权限关联与用户角色绑定（内置 is_system=true 角色硬保护禁止删除）。
+func (s *PostgresAuthzStore) DeleteRole(ctx context.Context, roleID string, updatedAt time.Time) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var isSystem bool
+	if err := tx.QueryRow(ctx, `SELECT is_system FROM authz.roles WHERE role_id = $1 AND del_flag = 0`, roleID).Scan(&isSystem); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRoleNotFound
+		}
+		return err
+	}
+	if isSystem {
+		return ErrSystemRoleProtected
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM authz.role_permissions WHERE role_id = $1`, roleID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE authz.user_roles SET del_flag = 1, updated_at = $2 WHERE role_id = $1 AND del_flag = 0`, roleID, updatedAt); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE authz.roles SET del_flag = 1, updated_at = $2 WHERE role_id = $1 AND del_flag = 0`, roleID, updatedAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ListRolePermissions 查询指定角色已分配的权限码列表。
+func (s *PostgresAuthzStore) ListRolePermissions(ctx context.Context, roleID string) ([]string, error) {
+	var exists int
+	if err := s.pool.QueryRow(ctx, `SELECT 1 FROM authz.roles WHERE role_id = $1 AND del_flag = 0`, roleID).Scan(&exists); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrRoleNotFound
+		}
+		return nil, err
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT permission_code FROM authz.role_permissions
+		WHERE role_id = $1
+		ORDER BY permission_code ASC
+	`, roleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var perms []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		perms = append(perms, code)
+	}
+	return perms, rows.Err()
+}
+
 // SetRolePermissions 全量覆盖角色权限绑定。
 func (s *PostgresAuthzStore) SetRolePermissions(ctx context.Context, roleID string, permCodes []string, now time.Time) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})

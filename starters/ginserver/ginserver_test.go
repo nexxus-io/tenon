@@ -241,18 +241,25 @@ func TestGinServerAllSixModulesRoutesNoConflict(t *testing.T) {
 		httpserver.WriteJSON(w, http.StatusOK, map[string]string{"ok": "1"})
 	}
 
-	// 一次性挂载全部 6 个通用业务域模块的完整路由，验证在 Gin Radix Tree 下零通配符冲突
+	// 一次性挂载全部 6 个通用业务域模块的完整路由（含 v0.1.4 新增），验证在 Gin Radix Tree 下零通配符冲突
 	allPatterns := []string{
-		// identity
+		// identity (auth + admin users)
 		"POST /api/v1/auth/login",
 		"POST /api/v1/auth/refresh",
 		"POST /api/v1/auth/logout",
 		"GET /api/v1/auth/me",
 		"GET /api/v1/auth/permissions",
 		"POST /api/v1/auth/password",
+		"GET /api/v1/admin/users",
+		"POST /api/v1/admin/users",
+		"PUT /api/v1/admin/users/{id}",
+		"POST /api/v1/admin/users/{id}/reset-password",
 		// authorization
 		"GET /api/v1/admin/authz/roles",
 		"POST /api/v1/admin/authz/roles",
+		"PUT /api/v1/admin/authz/roles/{role_id}",
+		"DELETE /api/v1/admin/authz/roles/{role_id}",
+		"GET /api/v1/admin/authz/roles/{role_id}/permissions",
 		"PUT /api/v1/admin/authz/roles/{role_id}/permissions",
 		"PUT /api/v1/admin/authz/users/{user_id}/roles",
 		"GET /api/v1/admin/authz/permissions",
@@ -261,12 +268,14 @@ func TestGinServerAllSixModulesRoutesNoConflict(t *testing.T) {
 		"POST /api/v1/admin/organizations/",
 		"PUT /api/v1/admin/organizations/{id}",
 		"DELETE /api/v1/admin/organizations/{id}",
+		"GET /api/v1/admin/organizations/{id}/members",
 		"POST /api/v1/admin/organizations/{id}/members",
 		"DELETE /api/v1/admin/organizations/{id}/members/{user_id}",
 		// navigation
 		"GET /api/v1/navigation/menus/me",
 		"GET /api/v1/admin/navigation/menus",
 		"POST /api/v1/admin/navigation/menus",
+		"PUT /api/v1/admin/navigation/menus/{id}",
 		"DELETE /api/v1/admin/navigation/menus/{id}",
 		// audit
 		"GET /api/v1/audit/events",
@@ -274,6 +283,7 @@ func TestGinServerAllSixModulesRoutesNoConflict(t *testing.T) {
 		"GET /api/v1/dict/{type_code}/items",
 		"GET /api/v1/admin/dict/types",
 		"POST /api/v1/admin/dict/types",
+		"GET /api/v1/admin/dict/types/{code}/items",
 		"DELETE /api/v1/admin/dict/types/{code}",
 		"POST /api/v1/admin/dict/items",
 		"PUT /api/v1/admin/dict/items/{id}",

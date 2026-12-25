@@ -3,13 +3,19 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nexxus-io/tenon/errx"
 	"github.com/nexxus-io/tenon/httpserver"
 )
+
+// PermissionGuard 定义生成权限校验中间件的函数，解耦 identity 与 authorization 模块。
+type PermissionGuard func(permission string) httpserver.Middleware
 
 type principalCtxKey struct{}
 
@@ -69,6 +75,22 @@ func (m *Module) RegisterRoutes(router httpserver.Router) {
 	protected.HandleFunc("POST /password", m.handleChangePassword)
 }
 
+// RegisterAdminRoutes 将用户管理路由显式挂载到 Tenon httpserver.Router（路径参数统一使用 {id}）。
+func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver.Middleware, requirePerm PermissionGuard) {
+	admin := router.Group("/api/v1/admin", authMW)
+	wrap := func(perm string) httpserver.Router {
+		if requirePerm != nil {
+			return admin.Group("", requirePerm(perm))
+		}
+		return admin
+	}
+
+	wrap(PermUserRead).HandleFunc("GET /users", m.handleAdminListUsers)
+	wrap(PermUserCreate).HandleFunc("POST /users", m.handleAdminCreateUser)
+	wrap(PermUserUpdate).HandleFunc("PUT /users/{id}", m.handleAdminUpdateUser)
+	wrap(PermUserResetPassword).HandleFunc("POST /users/{id}/reset-password", m.handleAdminResetPassword)
+}
+
 func (m *Module) handleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
@@ -89,23 +111,34 @@ func (m *Module) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
+	m.writeRefreshCookie(w, pair.RefreshToken, pair.RefreshExp)
 	httpserver.WriteJSON(w, http.StatusOK, pair)
 }
 
 func (m *Module) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	var req struct {
-		RefreshToken string `json:"refresh_token"`
+	var rawRefresh string
+	if m.enableRefreshCookie {
+		if c, err := r.Cookie(m.refreshCookieName); err == nil {
+			rawRefresh = strings.TrimSpace(c.Value)
+		}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpserver.WriteError(w, errx.BadRequest("IDENTITY_BAD_REQUEST", "请求体格式错误"))
-		return
+	if rawRefresh == "" && r.Body != nil {
+		var req struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+			httpserver.WriteError(w, errx.BadRequest("IDENTITY_BAD_REQUEST", "请求体格式错误"))
+			return
+		}
+		rawRefresh = strings.TrimSpace(req.RefreshToken)
 	}
-	pair, err := m.svc.Refresh(r.Context(), req.RefreshToken)
+	pair, err := m.svc.Refresh(r.Context(), rawRefresh)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
+	m.writeRefreshCookie(w, pair.RefreshToken, pair.RefreshExp)
 	httpserver.WriteJSON(w, http.StatusOK, pair)
 }
 
@@ -120,7 +153,122 @@ func (m *Module) handleLogout(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
+	m.clearRefreshCookie(w)
 	httpserver.WriteJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
+}
+
+func (m *Module) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	pageSize, _ := strconv.Atoi(q.Get("page_size"))
+	items, total, err := m.svc.ListUsers(r.Context(), ListUsersQuery{
+		Keyword:  q.Get("keyword"),
+		Status:   q.Get("status"),
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	if items == nil {
+		items = []User{}
+	}
+	httpserver.WriteJSON(w, http.StatusOK, map[string]any{
+		"total": total,
+		"items": items,
+	})
+}
+
+func (m *Module) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		DisplayName string `json:"display_name"`
+		Phone       string `json:"phone"`
+		Email       string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpserver.WriteError(w, errx.BadRequest("IDENTITY_BAD_REQUEST", "请求体格式错误"))
+		return
+	}
+	u, err := m.svc.CreateUser(r.Context(), req.Username, req.Password, req.DisplayName, req.Phone, req.Email)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusCreated, u)
+}
+
+func (m *Module) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("id")
+	var in UpdateUserInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpserver.WriteError(w, errx.BadRequest("IDENTITY_BAD_REQUEST", "请求体格式错误"))
+		return
+	}
+	u, err := m.svc.UpdateUser(r.Context(), userID, in)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, u)
+}
+
+func (m *Module) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("id")
+	var req struct {
+		NewPassword        string `json:"new_password"`
+		MustChangePassword *bool  `json:"must_change_password,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpserver.WriteError(w, errx.BadRequest("IDENTITY_BAD_REQUEST", "请求体格式错误"))
+		return
+	}
+	mustChange := true
+	if req.MustChangePassword != nil {
+		mustChange = *req.MustChangePassword
+	}
+	if err := m.svc.AdminResetPassword(r.Context(), userID, req.NewPassword, mustChange); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
+}
+
+func (m *Module) writeRefreshCookie(w http.ResponseWriter, token string, exp time.Time) {
+	if !m.enableRefreshCookie || token == "" {
+		return
+	}
+	maxAge := int(time.Until(exp).Seconds())
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     m.refreshCookieName,
+		Value:    token,
+		Path:     m.refreshCookiePath,
+		Expires:  exp,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   m.refreshCookieSecure,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (m *Module) clearRefreshCookie(w http.ResponseWriter) {
+	if !m.enableRefreshCookie {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     m.refreshCookieName,
+		Value:    "",
+		Path:     m.refreshCookiePath,
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   m.refreshCookieSecure,
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
 func (m *Module) handleMe(w http.ResponseWriter, r *http.Request) {

@@ -138,14 +138,21 @@ go run ./examples/minimal-app
 
 | 所属模块 | Method & Path | 认证要求 | 所需 RBAC 权限码 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `modules/identity` | `POST /api/v1/auth/login` | 公开 | — | 账号口令登录，颁发 `ka1.`/`kr1.` Opaque Token |
-| `modules/identity` | `POST /api/v1/auth/refresh` | 公开 | — | Refresh Token 原子轮换与重放检测 |
-| `modules/identity` | `POST /api/v1/auth/logout` | 需登录 | — | 吊销当前会话 |
+| `modules/identity` | `POST /api/v1/auth/login` | 公开 | — | 账号口令登录，颁发 `ka1.`/`kr1.` Opaque Token（支持可选 `HttpOnly; SameSite=Strict` Refresh Cookie） |
+| `modules/identity` | `POST /api/v1/auth/refresh` | 公开 | — | Refresh Token 原子轮换与重放检测（开启 Cookie 时优先读 Cookie，为空回退 JSON Body） |
+| `modules/identity` | `POST /api/v1/auth/logout` | 需登录 | — | 吊销当前会话（开启 Cookie 时同步下发 `MaxAge: -1` 清除 Cookie） |
 | `modules/identity` | `GET /api/v1/auth/me` | 需登录 | — | 获取当前登录用户信息 |
 | `modules/identity` | `GET /api/v1/auth/permissions` | 需登录 | — | 获取当前用户角色、权限码与组织归属快照 |
 | `modules/identity` | `POST /api/v1/auth/password` | 需登录 | — | 修改个人密码并吊销全部既有会话 |
+| `modules/identity` | `GET /api/v1/admin/users` | 需登录 | `tenon:user:read` | 分页查询用户列表（支持 `keyword`、`status`、`page`、`page_size`） |
+| `modules/identity` | `POST /api/v1/admin/users` | 需登录 | `tenon:user:create` | 管理员新建用户 |
+| `modules/identity` | `PUT /api/v1/admin/users/{id}` | 需登录 | `tenon:user:update` | 编辑用户基本资料与启用/禁用（禁用默认同步吊销全部活跃会话） |
+| `modules/identity` | `POST /api/v1/admin/users/{id}/reset-password` | 需登录 | `tenon:user:reset-password` | 管理员重置密码（支持 `must_change_password`，默认 `true`）并强制吊销全部活跃会话 |
 | `modules/authorization` | `GET /api/v1/admin/authz/roles` | 需登录 | `tenon:role:read` | 查看角色列表 |
 | `modules/authorization` | `POST /api/v1/admin/authz/roles` | 需登录 | `tenon:role:create` | 新增自定义角色 |
+| `modules/authorization` | `PUT /api/v1/admin/authz/roles/{role_id}` | 需登录 | `tenon:role:update` | 编辑自定义角色名称与描述 |
+| `modules/authorization` | `DELETE /api/v1/admin/authz/roles/{role_id}` | 需登录 | `tenon:role:delete` | 删除自定义角色（硬保护禁止删除 `is_system=true` 内置角色）并清理关联权限与用户绑定 |
+| `modules/authorization` | `GET /api/v1/admin/authz/roles/{role_id}/permissions` | 需登录 | `tenon:role:read` | 查询指定角色已分配的权限码列表 |
 | `modules/authorization` | `PUT /api/v1/admin/authz/roles/{role_id}/permissions` | 需登录 | `tenon:role:update` | 配置角色权限点并触发 `policyVersion` 热同步 |
 | `modules/authorization` | `PUT /api/v1/admin/authz/users/{user_id}/roles` | 需登录 | `tenon:user-role:assign` | 分配用户角色并精准失效用户授权缓存 |
 | `modules/authorization` | `GET /api/v1/admin/authz/permissions` | 需登录 | `tenon:permission:read` | 查看已注册权限点目录 |
@@ -153,16 +160,19 @@ go run ./examples/minimal-app
 | `modules/organization` | `POST /api/v1/admin/organizations/` | 需登录 | `tenon:org:create` | 新增组织节点 |
 | `modules/organization` | `PUT /api/v1/admin/organizations/{id}` | 需登录 | `tenon:org:update` | 编辑或移动组织节点（物化路径防成环） |
 | `modules/organization` | `DELETE /api/v1/admin/organizations/{id}` | 需登录 | `tenon:org:delete` | 删除组织（有子节点或成员时禁止删除） |
+| `modules/organization` | `GET /api/v1/admin/organizations/{id}/members` | 需登录 | `tenon:org:read` | 查询组织成员列表（含 `user_id`、`is_primary`、`joined_at`） |
 | `modules/organization` | `POST /api/v1/admin/organizations/{id}/members` | 需登录 | `tenon:org:member-manage` | 绑定用户组织归属（支持主组织切换） |
 | `modules/organization` | `DELETE /api/v1/admin/organizations/{id}/members/{user_id}` | 需登录 | `tenon:org:member-manage` | 移除用户组织归属 |
 | `modules/navigation` | `GET /api/v1/navigation/menus/me` | 需登录 | — | 获取当前用户有权限的动态菜单树（自动裁剪空目录） |
 | `modules/navigation` | `GET /api/v1/admin/navigation/menus` | 需登录 | `tenon:menu:read` | 获取管理端完整菜单树 |
 | `modules/navigation` | `POST /api/v1/admin/navigation/menus` | 需登录 | `tenon:menu:create` | 新增菜单/目录/按钮/外链 |
+| `modules/navigation` | `PUT /api/v1/admin/navigation/menus/{id}` | 需登录 | `tenon:menu:update` | 编辑菜单属性与 `parent_id`（物化路径防成环校验） |
 | `modules/navigation` | `DELETE /api/v1/admin/navigation/menus/{id}` | 需登录 | `tenon:menu:delete` | 删除菜单节点 |
-| `modules/audit` | `GET /api/v1/audit/events` | 需登录 | `tenon:audit:read` | 分页条件查询系统审计事件 |
+| `modules/audit` | `GET /api/v1/audit/events` | 需登录 | `tenon:audit:read` | 分页条件查询系统审计事件（支持 `actor_id`、`outcome`、`action`、`target_kind` 及 RFC3339 `from`/`to`） |
 | `modules/dict` | `GET /api/v1/dict/{type_code}/items` | 需登录 | — | 按类型编码查询启用字典项（走 Valkey 读穿透缓存） |
 | `modules/dict` | `GET /api/v1/admin/dict/types` | 需登录 | `tenon:dict:read` | 查看字典类型列表 |
 | `modules/dict` | `POST /api/v1/admin/dict/types` | 需登录 | `tenon:dict:create` | 新增字典类型 |
+| `modules/dict` | `GET /api/v1/admin/dict/types/{code}/items` | 需登录 | `tenon:dict:read` | 查看指定字典类型的完整字典项（含 `disabled` 状态） |
 | `modules/dict` | `DELETE /api/v1/admin/dict/types/{code}` | 需登录 | `tenon:dict:delete` | 删除字典类型并清理缓存 |
 | `modules/dict` | `POST /api/v1/admin/dict/items` | 需登录 | `tenon:dict:create` | 新增字典项并主动失效缓存 |
 | `modules/dict` | `PUT /api/v1/admin/dict/items/{id}` | 需登录 | `tenon:dict:update` | 编辑字典项并主动失效缓存 |
@@ -239,6 +249,7 @@ GOWORK=off go list -m all
 - [x] **Stage 5**：`httpserver` 四大中间件、`starters/s3`、`starters/yamlconfig`、`starters/kafka`、`starters/prometheus`
 - [x] **Stage 6**：外部接入完备性自检、GitHub Actions CI 配置、`RELEASE.md` 发版指南与 `README.md` 终审
 - [x] **v0.1.1 升级包**：根内核 `config.Duration`/`config.SubKeys`、新增 `starters/ginserver`、核心 Starter 时长配置升级与 `identity` 状态常量导出
+- [x] **v0.1.4 增量升级包**：补齐 6 大业务域管理端闭环路由（用户 CRUD 与重置密码/禁用吊销会话、可选 `HttpOnly` Refresh Cookie、角色读写删与系统角色硬保护、组织成员列表、菜单编辑与防成环、审计 `target_kind` + RFC3339 时间区间、管理端完整字典项查询）
 
 ## 许可证
 

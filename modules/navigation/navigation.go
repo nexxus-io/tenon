@@ -36,9 +36,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 var (
-	ErrInvalidMenu  = errx.BadRequest("NAV_INVALID_MENU", "菜单参数不合法")
-	ErrMenuNotFound = errx.NotFound("NAV_MENU_NOT_FOUND", "菜单不存在")
-	ErrHasChildren  = errx.Conflict("NAV_HAS_CHILDREN", "该菜单存在子菜单，无法删除")
+	ErrInvalidMenu    = errx.BadRequest("NAV_INVALID_MENU", "菜单参数不合法")
+	ErrMenuNotFound   = errx.NotFound("NAV_MENU_NOT_FOUND", "菜单不存在")
+	ErrParentNotFound = errx.NotFound("NAV_PARENT_NOT_FOUND", "父级菜单不存在")
+	ErrCycleDetected  = errx.Conflict("NAV_CYCLE_DETECTED", "非法移动：不能将菜单移动到自身或子孙节点下")
+	ErrHasChildren    = errx.Conflict("NAV_HAS_CHILDREN", "该菜单存在子菜单，无法删除")
 )
 
 // Menu 表示菜单/目录/按钮/外链节点实体。
@@ -80,6 +82,20 @@ type CreateMenuInput struct {
 	Visible        *bool  `json:"visible,omitempty"`
 }
 
+// UpdateMenuInput 定义编辑/移动菜单的输入参数。
+type UpdateMenuInput struct {
+	ParentID       *string `json:"parent_id,omitempty"`
+	Name           *string `json:"name,omitempty"`
+	MenuType       *string `json:"menu_type,omitempty"`
+	RoutePath      *string `json:"route_path,omitempty"`
+	Component      *string `json:"component,omitempty"`
+	Icon           *string `json:"icon,omitempty"`
+	PermissionCode *string `json:"permission_code,omitempty"`
+	SortOrder      *int    `json:"sort_order,omitempty"`
+	Visible        *bool   `json:"visible,omitempty"`
+	Status         *string `json:"status,omitempty"`
+}
+
 // PermissionResolver 解耦 navigation 与 authorization 的用户权限解析端口。
 type PermissionResolver interface {
 	ResolveUserPermissions(ctx context.Context, userID string) (permissions []string, isSuperAdmin bool, err error)
@@ -97,6 +113,7 @@ type MenuStore interface {
 	CreateMenu(ctx context.Context, m Menu) error
 	GetMenuByID(ctx context.Context, id string) (Menu, error)
 	ListMenus(ctx context.Context) ([]Menu, error)
+	UpdateMenuSubtree(ctx context.Context, m Menu, oldPath string, levelDelta int) error
 	CountChildren(ctx context.Context, id string) (int, error)
 	SoftDeleteMenu(ctx context.Context, id string, updatedAt time.Time) error
 }
@@ -180,6 +197,47 @@ func (s *PostgresMenuStore) CountChildren(ctx context.Context, id string) (int, 
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT count(1) FROM navigation.menus WHERE parent_id = $1 AND del_flag = 0`, id).Scan(&n)
 	return n, err
+}
+
+func (s *PostgresMenuStore) UpdateMenuSubtree(ctx context.Context, m Menu, oldPath string, levelDelta int) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var parentID any
+	if m.ParentID != "" {
+		parentID = m.ParentID
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE navigation.menus
+		SET parent_id = $2, path = $3, level = $4, name = $5, menu_type = $6,
+		    route_path = $7, component = $8, icon = $9, permission_code = $10,
+		    sort_order = $11, visible = $12, status = $13, updated_at = $14
+		WHERE id = $1 AND del_flag = 0
+	`, m.ID, parentID, m.Path, m.Level, m.Name, m.MenuType,
+		m.RoutePath, m.Component, m.Icon, m.PermissionCode,
+		m.SortOrder, m.Visible, m.Status, m.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrMenuNotFound
+	}
+
+	if oldPath != m.Path {
+		if _, err := tx.Exec(ctx, `
+			UPDATE navigation.menus
+			SET path = $2 || substr(path, length($1) + 1),
+			    level = level + $3,
+			    updated_at = $4
+			WHERE del_flag = 0 AND id <> $5 AND path LIKE $1 || '%'
+		`, oldPath, m.Path, levelDelta, m.UpdatedAt, m.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *PostgresMenuStore) SoftDeleteMenu(ctx context.Context, id string, updatedAt time.Time) error {
@@ -276,6 +334,93 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		return ErrHasChildren
 	}
 	return s.store.SoftDeleteMenu(ctx, strings.TrimSpace(id), s.nowFn())
+}
+
+// Update 编辑菜单属性或调整父级目录（内置物化路径防成环校验，禁止指向自身或子孙节点）。
+func (s *Service) Update(ctx context.Context, id string, in UpdateMenuInput) (Menu, error) {
+	m, err := s.store.GetMenuByID(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return Menu{}, err
+	}
+
+	oldPath := m.Path
+	levelDelta := 0
+
+	if in.ParentID != nil {
+		newParentID := strings.TrimSpace(*in.ParentID)
+		if newParentID != m.ParentID {
+			if newParentID == m.ID {
+				return Menu{}, ErrCycleDetected
+			}
+			if newParentID == "" {
+				m.ParentID = ""
+				m.Path = "/" + m.ID + "/"
+				levelDelta = 1 - m.Level
+				m.Level = 1
+			} else {
+				parent, err := s.store.GetMenuByID(ctx, newParentID)
+				if err != nil {
+					if errors.Is(err, ErrMenuNotFound) {
+						return Menu{}, ErrParentNotFound
+					}
+					return Menu{}, err
+				}
+				if strings.HasPrefix(parent.Path, oldPath) {
+					return Menu{}, ErrCycleDetected
+				}
+				m.ParentID = parent.ID
+				m.Path = parent.Path + m.ID + "/"
+				newLevel := parent.Level + 1
+				levelDelta = newLevel - m.Level
+				m.Level = newLevel
+			}
+		}
+	}
+
+	if in.Name != nil {
+		trimmed := strings.TrimSpace(*in.Name)
+		if trimmed == "" {
+			return Menu{}, ErrInvalidMenu
+		}
+		m.Name = trimmed
+	}
+	if in.MenuType != nil {
+		mt := strings.TrimSpace(*in.MenuType)
+		if !slices.Contains([]string{"directory", "menu", "button", "link"}, mt) {
+			return Menu{}, ErrInvalidMenu
+		}
+		m.MenuType = mt
+	}
+	if in.RoutePath != nil {
+		m.RoutePath = strings.TrimSpace(*in.RoutePath)
+	}
+	if in.Component != nil {
+		m.Component = strings.TrimSpace(*in.Component)
+	}
+	if in.Icon != nil {
+		m.Icon = strings.TrimSpace(*in.Icon)
+	}
+	if in.PermissionCode != nil {
+		m.PermissionCode = strings.TrimSpace(*in.PermissionCode)
+	}
+	if in.SortOrder != nil {
+		m.SortOrder = *in.SortOrder
+	}
+	if in.Visible != nil {
+		m.Visible = *in.Visible
+	}
+	if in.Status != nil {
+		if *in.Status != "active" && *in.Status != "disabled" {
+			return Menu{}, ErrInvalidMenu
+		}
+		m.Status = *in.Status
+	}
+	m.UpdatedAt = s.nowFn()
+
+	if err := s.store.UpdateMenuSubtree(ctx, m, oldPath, levelDelta); err != nil {
+		return Menu{}, err
+	}
+	return m, nil
 }
 
 // ListAllTree 返回管理端完整菜单树。
@@ -442,6 +587,19 @@ func (m *Module) RegisterAdminRoutes(router httpserver.Router, authMW httpserver
 			return
 		}
 		httpserver.WriteJSON(w, http.StatusCreated, menu)
+	})
+	wrap("tenon:menu:update").HandleFunc("PUT /menus/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var in UpdateMenuInput
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			httpserver.WriteError(w, errx.BadRequest("NAV_BAD_REQUEST", "请求体格式错误"))
+			return
+		}
+		menu, err := m.svc.Update(r.Context(), r.PathValue("id"), in)
+		if err != nil {
+			httpserver.WriteError(w, err)
+			return
+		}
+		httpserver.WriteJSON(w, http.StatusOK, menu)
 	})
 	wrap("tenon:menu:delete").HandleFunc("DELETE /menus/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := m.svc.Delete(r.Context(), r.PathValue("id")); err != nil {

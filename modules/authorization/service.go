@@ -16,6 +16,7 @@ var (
 	ErrAuthzStoreUnavailable = errx.Unavailable("AUTHZ_STORE_UNAVAILABLE", "授权服务存储不可用")
 	ErrRoleNotFound          = errx.NotFound("AUTHZ_ROLE_NOT_FOUND", "角色不存在")
 	ErrDuplicateRole         = errx.Conflict("AUTHZ_DUPLICATE_ROLE", "角色编码已存在")
+	ErrSystemRoleProtected   = errx.Forbidden("AUTHZ_SYSTEM_ROLE_PROTECTED", "系统内置角色禁止删除或修改")
 	ErrInvalidPermission     = errx.BadRequest("AUTHZ_INVALID_PERMISSION", "权限点定义不合法")
 )
 
@@ -47,13 +48,23 @@ type OrgScopeReader interface {
 	ListUserOrgIDs(ctx context.Context, userID string) (orgIDs []string, primaryOrgID string, err error)
 }
 
+// UpdateRoleInput 定义编辑角色名称与描述的入参。
+type UpdateRoleInput struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
 // AuthzStore 定义权威 RBAC 持久化存储接口。
 type AuthzStore interface {
 	SyncPermissions(ctx context.Context, defs []PermissionDefinition, now time.Time) error
 	EnsureSuperAdminRole(ctx context.Context, now time.Time) error
 	LoadUserRolesAndPermissions(ctx context.Context, userID string) (roles []string, perms []string, err error)
 	CreateRole(ctx context.Context, role Role) error
+	GetRoleByID(ctx context.Context, roleID string) (Role, error)
+	UpdateRole(ctx context.Context, role Role) error
+	DeleteRole(ctx context.Context, roleID string, updatedAt time.Time) error
 	ListRoles(ctx context.Context) ([]Role, error)
+	ListRolePermissions(ctx context.Context, roleID string) ([]string, error)
 	SetRolePermissions(ctx context.Context, roleID string, permCodes []string, now time.Time) error
 	AssignUserRoles(ctx context.Context, userID string, roleIDs []string, now time.Time) error
 }
@@ -204,6 +215,60 @@ func (s *Service) CreateRole(ctx context.Context, code, name, description string
 // ListRoles 查询所有有效角色。
 func (s *Service) ListRoles(ctx context.Context) ([]Role, error) {
 	return s.store.ListRoles(ctx)
+}
+
+// ListRolePermissions 查询指定角色已分配的权限码列表。
+func (s *Service) ListRolePermissions(ctx context.Context, roleID string) ([]string, error) {
+	perms, err := s.store.ListRolePermissions(ctx, strings.TrimSpace(roleID))
+	if err != nil {
+		return nil, err
+	}
+	if perms == nil {
+		perms = []string{}
+	}
+	return perms, nil
+}
+
+// UpdateRole 编辑自定义角色名称与描述（内置角色禁止修改）。
+func (s *Service) UpdateRole(ctx context.Context, roleID string, in UpdateRoleInput) (Role, error) {
+	role, err := s.store.GetRoleByID(ctx, strings.TrimSpace(roleID))
+	if err != nil {
+		return Role{}, err
+	}
+	if role.IsSystem {
+		return Role{}, ErrSystemRoleProtected
+	}
+	if in.Name != nil {
+		trimmed := strings.TrimSpace(*in.Name)
+		if trimmed == "" {
+			return Role{}, errx.BadRequest("AUTHZ_INVALID_ROLE", "角色名称不能为空")
+		}
+		role.Name = trimmed
+	}
+	if in.Description != nil {
+		role.Description = strings.TrimSpace(*in.Description)
+	}
+	role.UpdatedAt = s.nowFn()
+	if err := s.store.UpdateRole(ctx, role); err != nil {
+		return Role{}, err
+	}
+	return role, nil
+}
+
+// DeleteRole 删除自定义角色（硬保护禁止删除内置角色），清理关联权限与用户绑定并触发策略热同步。
+func (s *Service) DeleteRole(ctx context.Context, roleID string) error {
+	role, err := s.store.GetRoleByID(ctx, strings.TrimSpace(roleID))
+	if err != nil {
+		return err
+	}
+	if role.IsSystem {
+		return ErrSystemRoleProtected
+	}
+	if err := s.store.DeleteRole(ctx, role.RoleID, s.nowFn()); err != nil {
+		return err
+	}
+	_, err = s.cache.BumpPolicyVersion(ctx)
+	return err
 }
 
 // SetRolePermissions 更新角色权限点并递增全局 policyVersion 使缓存立即热同步。

@@ -76,6 +76,21 @@ func (s *e2eUserStore) UpdateLastLogin(context.Context, string, time.Time) error
 func (s *e2eUserStore) SetStatus(context.Context, string, string, time.Time) error {
 	return nil
 }
+func (s *e2eUserStore) ListUsers(context.Context, identity.ListUsersQuery) ([]identity.User, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]identity.User, 0, len(s.users))
+	for _, u := range s.users {
+		out = append(out, u)
+	}
+	return out, int64(len(out)), nil
+}
+func (s *e2eUserStore) UpdateUser(_ context.Context, u identity.User) error {
+	s.mu.Lock()
+	s.users[u.UserID] = u
+	s.mu.Unlock()
+	return nil
+}
 func (s *e2eUserStore) AppendLoginLog(context.Context, identity.LoginLog) error { return nil }
 
 type e2eSessionStore struct {
@@ -155,6 +170,40 @@ func (s *e2eAuthzStore) CreateRole(_ context.Context, r authorization.Role) erro
 	s.roles[r.RoleID] = r
 	s.mu.Unlock()
 	return nil
+}
+func (s *e2eAuthzStore) GetRoleByID(_ context.Context, rid string) (authorization.Role, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.roles[rid]
+	if !ok {
+		return authorization.Role{}, authorization.ErrRoleNotFound
+	}
+	return r, nil
+}
+func (s *e2eAuthzStore) UpdateRole(_ context.Context, r authorization.Role) error {
+	s.mu.Lock()
+	s.roles[r.RoleID] = r
+	s.mu.Unlock()
+	return nil
+}
+func (s *e2eAuthzStore) DeleteRole(_ context.Context, rid string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.roles[rid]
+	if !ok {
+		return authorization.ErrRoleNotFound
+	}
+	if r.IsSystem {
+		return authorization.ErrSystemRoleProtected
+	}
+	delete(s.roles, rid)
+	delete(s.rolePerms, rid)
+	return nil
+}
+func (s *e2eAuthzStore) ListRolePermissions(_ context.Context, rid string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.rolePerms[rid]...), nil
 }
 func (s *e2eAuthzStore) ListRoles(context.Context) ([]authorization.Role, error) {
 	s.mu.Lock()
@@ -293,6 +342,17 @@ func (s *e2eOrgStore) ListUserMemberships(_ context.Context, uid string) ([]orga
 	}
 	return out, nil
 }
+func (s *e2eOrgStore) ListOrgMembers(_ context.Context, oid string) ([]organization.Membership, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []organization.Membership
+	for _, m := range s.memberships {
+		if m.OrgID == oid {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
 
 type e2eMenuStore struct {
 	mu    sync.Mutex
@@ -320,6 +380,9 @@ func (s *e2eMenuStore) ListMenus(context.Context) ([]navigation.Menu, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]navigation.Menu(nil), s.menus...), nil
+}
+func (s *e2eMenuStore) UpdateMenuSubtree(context.Context, navigation.Menu, string, int) error {
+	return nil
 }
 func (s *e2eMenuStore) CountChildren(context.Context, string) (int, error)        { return 0, nil }
 func (s *e2eMenuStore) SoftDeleteMenu(context.Context, string, time.Time) error   { return nil }
@@ -389,6 +452,17 @@ func (s *e2eDictStore) ListActiveItemsByType(_ context.Context, code string) ([]
 	var out []dict.DictItem
 	for _, it := range s.items {
 		if it.TypeCode == code && it.Status == "active" {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+func (s *e2eDictStore) ListAllItemsByType(_ context.Context, code string) ([]dict.DictItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []dict.DictItem
+	for _, it := range s.items {
+		if it.TypeCode == code {
 			out = append(out, it)
 		}
 	}

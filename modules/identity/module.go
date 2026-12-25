@@ -11,16 +11,24 @@ import (
 
 // Options 定义 identity 模块装配参数。
 type Options struct {
-	Policy          Policy
-	ValkeyKeyPrefix string
-	AuthzViewer     AuthzViewer
+	Policy              Policy
+	ValkeyKeyPrefix     string
+	AuthzViewer         AuthzViewer
+	EnableRefreshCookie bool
+	RefreshCookieName   string
+	RefreshCookieSecure bool
+	RefreshCookiePath   string
 }
 
 // Module 是受 tenon.App 托管的认证业务域模块，实现 tenon.Module 与 tenon.HealthChecker。
 type Module struct {
-	svc         *Service
-	sessions    SessionStore
-	authzViewer AuthzViewer
+	svc                 *Service
+	sessions            SessionStore
+	authzViewer         AuthzViewer
+	enableRefreshCookie bool
+	refreshCookieName   string
+	refreshCookieSecure bool
+	refreshCookiePath   string
 }
 
 // New 使用 PostgreSQL 连接池与 Valkey DB0 客户端显式装配 identity 模块。
@@ -45,10 +53,22 @@ func NewWithStores(users UserStore, sessions SessionStore, opts Options) (*Modul
 	if err != nil {
 		return nil, err
 	}
+	cookieName := opts.RefreshCookieName
+	if cookieName == "" {
+		cookieName = "tenon_refresh_token"
+	}
+	cookiePath := opts.RefreshCookiePath
+	if cookiePath == "" {
+		cookiePath = "/api/v1/auth"
+	}
 	return &Module{
-		svc:         svc,
-		sessions:    sessions,
-		authzViewer: opts.AuthzViewer,
+		svc:                 svc,
+		sessions:            sessions,
+		authzViewer:         opts.AuthzViewer,
+		enableRefreshCookie: opts.EnableRefreshCookie,
+		refreshCookieName:   cookieName,
+		refreshCookieSecure: opts.RefreshCookieSecure,
+		refreshCookiePath:   cookiePath,
 	}, nil
 }
 
